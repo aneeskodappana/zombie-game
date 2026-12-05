@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="WeaponData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://items/weapon_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+display_name = "SNIPER"
+pickup_message = "Bolt-action sniper rifle drawn."
+uses_revolver_model = false
+uses_sniper_model = true
+zoom_fov = 30.0
+zoom_levels = PackedFloat32Array(30, 19, 12, 7)
+magazine = 10
+starting_reserve = 50
+reload_seconds = 3.2
+cooldown = 0.85
+damage = 3
+range_m = 110.0
+noise_seconds = 4.2

@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="GaitStyle" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://actors/shared/gait_style.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+step_narrowing = 0.035
+hip_sway = 5.0
+hip_twist = 6.0
+torso_counter = 0.75
+arm_swing = 0.85
+arm_carry_inward = 0.025
+elbow_bend = 10.0
+max_walk_rate = 1.4
+max_run_rate = 1.2
+max_stride_scale = 1.6
+run_sway_share = 0.35
+run_lean = 5.0
+run_arm_pump = 1.1

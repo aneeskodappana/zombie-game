@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="WeaponData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://items/weapon_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+display_name = "REVOLVER"
+pickup_message = "Rustworn revolver drawn."
+uses_revolver_model = true
+magazine = 18
+starting_reserve = 72
+reload_seconds = 3.4
+cooldown = 0.3
+damage = 1
+range_m = 52.0
+noise_seconds = 2.8

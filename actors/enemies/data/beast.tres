@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="EnemyData" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://actors/enemies/enemy_data.gd" id="1"]
+[ext_resource type="PackedScene" path="res://art/characters/grotesque-beast.glb" id="2"]
+
+[resource]
+script = ExtResource("1")
+display_name = "Grotesque beast"
+model = ExtResource("2")
+is_creature = true
+gait_style = 0
+faces_positive_z = true
+tint = Color(1, 1, 1, 1)
+scale_range = Vector2(0.98, 1.1)
+collision_radius = 0.62
+body_height = 1.9
+health = 3
+speed_range = Vector2(1.65, 2.1)
+notice_range = Vector2(16.0, 20.0)
+reach = 1.73
+damage = 8.0

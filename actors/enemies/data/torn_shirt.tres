@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="EnemyData" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://actors/enemies/enemy_data.gd" id="1"]
+[ext_resource type="PackedScene" path="res://art/characters/infected-trio-torn-shirt.glb" id="2"]
+
+[resource]
+script = ExtResource("1")
+display_name = "Torn shirt"
+model = ExtResource("2")
+is_creature = false
+gait_style = 0
+faces_positive_z = true
+tint = Color(0.7216, 0.7412, 0.6471, 1)
+scale_range = Vector2(0.9, 1.03)
+collision_radius = 0.29
+body_height = 1.69
+health = 2
+speed_range = Vector2(1.17, 1.93)
+notice_range = Vector2(11.2, 15.5)
+reach = 1.45
+damage = 8.0

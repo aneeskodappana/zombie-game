@@ -1,0 +1,174 @@
+extends Node3D
+
+const LARA := preload("res://art/characters/lara-croft.glb")
+const MOTION := preload("res://actors/shared/human_motion.gd")
+const SIDEARM := preload("res://art/sidearm/sidearm.gltf")
+const REVOLVER := preload("res://art/sidearm/rustworn-revolver.glb")
+const SNIPER := preload("res://art/sidearm/sniper.glb")
+const REVOLVER_GRIP := Vector3(0.302, -0.143, 0.0)
+const REVOLVER_MUZZLE := Vector3(-0.473, 0.223, 0.0)
+const REVOLVER_AXES := Basis(Vector3.UP, -PI * 0.5)
+const REVOLVER_SCALE := 0.26
+const SNIPER_GRIP := Vector3(0.15, -0.12, 0.0)
+const SNIPER_MUZZLE := Vector3(5.31, 0.36, 0.0)
+const SNIPER_AXES := Basis(Vector3.UP, PI * 0.5)
+const SNIPER_SCALE := 0.16
+# The prop’s origin sits inside the curled palm. Its barrel points along hand-local Y.
+const PALM_OFFSET := Vector3(-0.014, 0.073, -0.031)
+const PALM_AXES := Basis(Vector3.BACK, Vector3.LEFT, Vector3.DOWN)
+const SUPPORT_AXES := Basis(Vector3.UP, Vector3.FORWARD, Vector3.LEFT)
+const PROP_GRIP := Vector3(-0.024, -0.010, 0.0)
+const PROP_MUZZLE := Vector3(0.174, 0.064, 0.0)
+const PROP_AXES := Basis(Vector3.UP, PI * 0.5)
+
+var motion := MOTION.new()
+var sidearm: Node3D
+var barrel: Marker3D
+var flash: OmniLight3D
+var pistol_prop: Node3D
+var revolver_prop: Node3D
+var sniper_prop: Node3D
+var holster: Node3D
+var holstered_revolver: Node3D
+var leg_socket_offset := Transform3D.IDENTITY
+var hip_offset := Vector3.ZERO
+var revolver_selected := false
+var sniper_selected := false
+
+func build(parent: Node3D, character: PackedScene = LARA, gait: GaitStyle = null) -> void:
+	parent.add_child(self)
+	motion.create(character, self)
+	if gait != null:
+		# Measures the clips' real stride speeds and adds the style layer.
+		motion.calibrate(gait)
+	elif character == LARA:
+		motion.walk_cycle_speed = 1.80
+		motion.run_cycle_speed = 4.61
+	hip_offset = to_local(motion.bone_transform("hips", true).origin)
+	sidearm = Node3D.new()
+	sidearm.name = "RightPalmSocket"
+	add_child(sidearm)
+	pistol_prop = SIDEARM.instantiate()
+	pistol_prop.name = "TexturedSidearm"
+	pistol_prop.transform = Transform3D(PROP_AXES, -(PROP_AXES * PROP_GRIP))
+	sidearm.add_child(pistol_prop)
+	revolver_prop = _revolver(sidearm)
+	revolver_prop.hide()
+	sniper_prop = _sniper(sidearm)
+	sniper_prop.hide()
+	_build_leg_holster()
+	barrel = Marker3D.new()
+	barrel.name = "Muzzle"
+	barrel.position = PROP_AXES * (PROP_MUZZLE - PROP_GRIP)
+	sidearm.add_child(barrel)
+	flash = OmniLight3D.new()
+	flash.position = barrel.position
+	flash.light_color = Color("#ffb86a")
+	flash.light_energy = 2.7
+	flash.omni_range = 5.8
+	sidearm.add_child(flash)
+	flash.hide()
+	sidearm.hide()
+
+func _revolver(mount: Node3D) -> Node3D:
+	var prop: Node3D = REVOLVER.instantiate()
+	prop.name = "RustwornRevolver"
+	var prop_basis := REVOLVER_AXES.scaled_local(Vector3.ONE * REVOLVER_SCALE)
+	prop.transform = Transform3D(prop_basis, -(prop_basis * REVOLVER_GRIP))
+	mount.add_child(prop)
+	return prop
+
+func _sniper(mount: Node3D) -> Node3D:
+	var prop: Node3D = SNIPER.instantiate()
+	prop.name = "TacticalSniper"
+	var prop_basis := SNIPER_AXES.scaled_local(Vector3.ONE * SNIPER_SCALE)
+	prop.transform = Transform3D(prop_basis, -(prop_basis * SNIPER_GRIP))
+	mount.add_child(prop)
+	return prop
+
+func _build_leg_holster() -> void:
+	holster = Node3D.new()
+	holster.name = "RightCalfHolster"
+	add_child(holster)
+	var shin := motion.bone_transform("shin.R", true)
+	var ankle := motion.bone_transform("foot.R", true)
+	var rest := global_basis.orthonormalized()
+	var anchor := ankle.origin.lerp(shin.origin, 0.62) + rest * Vector3(0.077, 0.0, 0.003)
+	leg_socket_offset = shin.affine_inverse() * Transform3D(rest, anchor)
+
+	var holder := Node3D.new()
+	holder.rotation.x = -PI * 0.5
+	holster.add_child(holder)
+	holstered_revolver = _revolver(holder)
+
+	var leather := StandardMaterial3D.new()
+	leather.albedo_texture = preload("res://art/realistic/leather.png")
+	leather.albedo_color = Color("#494038")
+	leather.roughness = 0.97
+	var backing := BoxMesh.new()
+	backing.size = Vector3(0.027, 0.178, 0.096)
+	_holster_piece(backing, Vector3(-0.033, -0.071, 0.013), leather)
+	var band := CylinderMesh.new()
+	band.top_radius = 0.065
+	band.bottom_radius = 0.062
+	band.height = 0.022
+	band.radial_segments = 20
+	_holster_piece(band, Vector3(-0.074, -0.070, 0.005), leather)
+	_holster_piece(band, Vector3(-0.074, -0.152, 0.005), leather)
+	var cradle := BoxMesh.new()
+	cradle.size = Vector3(0.106, 0.070, 0.092)
+	_holster_piece(cradle, Vector3(-0.003, -0.174, -0.001), leather)
+	holster.global_transform = motion.bone_transform("shin.R") * leg_socket_offset
+
+func _holster_piece(mesh: PrimitiveMesh, at: Vector3, finish: Material) -> void:
+	var piece := MeshInstance3D.new()
+	piece.position = at
+	piece.mesh = mesh
+	piece.material_override = finish
+	holster.add_child(piece)
+
+func use_revolver(selected: bool) -> void:
+	use_weapon_kind(selected, false)
+
+func use_weapon_kind(revolver: bool, sniper := false) -> void:
+	revolver_selected = revolver and not sniper
+	sniper_selected = sniper
+	pistol_prop.visible = not revolver_selected and not sniper_selected
+	revolver_prop.visible = revolver_selected
+	sniper_prop.visible = sniper_selected
+	holstered_revolver.visible = not revolver_selected
+	if sniper_selected:
+		barrel.position = SNIPER_AXES * ((SNIPER_MUZZLE - SNIPER_GRIP) * SNIPER_SCALE)
+	elif revolver_selected:
+		barrel.position = REVOLVER_AXES * ((REVOLVER_MUZZLE - REVOLVER_GRIP) * REVOLVER_SCALE)
+	else:
+		barrel.position = PROP_AXES * (PROP_MUZZLE - PROP_GRIP)
+	flash.position = barrel.position
+
+func drive_pose(seat: Transform3D, wheel: Vector3, steering: float, delta := 0.0) -> void:
+	global_transform = seat.translated_local(-hip_offset)
+	motion.seat_pose(seat, wheel, steering, delta)
+	holster.global_transform = motion.bone_transform("shin.R") * leg_socket_offset
+	sidearm.hide()
+	flash.hide()
+
+func animate(delta: float, speed: float, running: bool, aiming: bool, equipped: bool, loading: bool, recoil: float, pitch: float, sneaking := false, look_yaw := 0.0, turn_rate := 0.0, breath_effort := 0.0, airborne := false, vertical_vel := 0.0, vault_weight := 0.0) -> void:
+	var ready := equipped and (aiming or loading)
+	motion.move(delta, speed, running, ready, pitch, recoil, loading, sneaking, look_yaw, turn_rate, breath_effort, airborne, vertical_vel, vault_weight)
+	holster.global_transform = motion.bone_transform("shin.R") * leg_socket_offset
+	sidearm.visible = equipped
+	if not equipped:
+		motion.curl_grip(false, 0.0)
+		return
+	motion.curl_grip(true, motion.aim_weight * 0.69)
+	if motion.aim_weight > 0.0:
+		var pitch_angle := pitch + recoil * (0.42 if sniper_selected else (0.34 if revolver_selected else 0.29)) if not loading else -0.45
+		var pose := Basis.from_euler(Vector3(pitch_angle, 0.0, -0.46 if loading else -0.03))
+		motion.align_hand("R", global_basis.orthonormalized() * pose * PALM_AXES.inverse(), motion.aim_weight)
+	sidearm.global_transform = motion.palm_socket(PALM_OFFSET, PALM_AXES)
+	if motion.aim_weight > 0.0:
+		var support := Vector3(-0.025, -0.022, -0.26) if (sniper_selected and not loading) \
+			else (Vector3(-0.047, -0.054, 0.071) if not loading else Vector3(-0.055, -0.078, 0.078))
+		motion.support_left_hand(sidearm.to_global(support))
+		motion.align_hand("L", sidearm.global_basis * SUPPORT_AXES, motion.aim_weight)
+	flash.visible = recoil > 0.72

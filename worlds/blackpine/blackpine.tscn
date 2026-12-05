@@ -1,0 +1,145 @@
+[gd_scene load_steps=15 format=3]
+
+[ext_resource type="Script" path="res://worlds/blackpine/blackpine_world.gd" id="1"]
+[ext_resource type="Script" path="res://actors/enemies/enemy_data.gd" id="2"]
+[ext_resource type="Resource" path="res://worlds/blackpine/blackpine_survival.tres" id="3"]
+[ext_resource type="Texture2D" path="res://art/cutaway.jpg" id="4"]
+[ext_resource type="Script" path="res://components/interactable.gd" id="5"]
+[ext_resource type="Resource" path="res://actors/enemies/data/shambler.tres" id="e0"]
+[ext_resource type="Resource" path="res://actors/enemies/data/stalker.tres" id="e1"]
+[ext_resource type="Resource" path="res://actors/enemies/data/runner.tres" id="e2"]
+[ext_resource type="Resource" path="res://actors/enemies/data/torn_shirt.tres" id="e3"]
+[ext_resource type="Resource" path="res://actors/enemies/data/blouse.tres" id="e4"]
+[ext_resource type="Resource" path="res://actors/enemies/data/sleeveless.tres" id="e5"]
+[ext_resource type="Resource" path="res://actors/enemies/data/beast.tres" id="e6"]
+[ext_resource type="Resource" path="res://actors/enemies/data/crawler.tres" id="e7"]
+[ext_resource type="Resource" path="res://actors/enemies/data/wraith.tres" id="e8"]
+
+[node name="BlackpineRidge" type="Node3D"]
+script = ExtResource("1")
+display_name = "Blackpine Ridge"
+subtitle = "Shelter 07"
+cutaway = ExtResource("4")
+survival = ExtResource("3")
+wave_enemies = Array[ExtResource("2")]([ExtResource("e0"), ExtResource("e1"), ExtResource("e2"), ExtResource("e3"), ExtResource("e4"), ExtResource("e5")])
+roaming_enemies = Array[ExtResource("2")]([ExtResource("e6"), ExtResource("e7"), ExtResource("e8")])
+roaming_interval = Vector2(7, 12)
+roaming_distance = Vector2(34, 58)
+enemy_floor_height = 1.0
+wave_message = "Beyond the fence. Infected among the pines."
+navigation_bounds = AABB(-128, -5, -184, 256, 18, 214)
+kill_height = -30.0
+
+[node name="PlayerStart" type="Marker3D" parent="."]
+position = Vector3(1.8, -1.58, 10.38)
+rotation = Vector3(0, 3.85, 0)
+
+[node name="VehicleStart" type="Marker3D" parent="."]
+position = Vector3(7.4, 2.5, -16.5)
+rotation = Vector3(0, 0.75, 0)
+
+[node name="CompanionStart" type="Marker3D" parent="."]
+position = Vector3(0.38, -1.62, 11.1)
+rotation = Vector3(0, -1.7, 0)
+
+[node name="WaveSites" type="Node3D" parent="."]
+
+[node name="Site1" type="Marker3D" parent="WaveSites"]
+position = Vector3(-16.5, 2.5, -57.0)
+
+[node name="Site2" type="Marker3D" parent="WaveSites"]
+position = Vector3(15.0, 2.5, -59.5)
+
+[node name="Site3" type="Marker3D" parent="WaveSites"]
+position = Vector3(1.5, 2.5, -64.0)
+
+[node name="Site4" type="Marker3D" parent="WaveSites"]
+position = Vector3(-7.5, 2.5, -54.5)
+
+[node name="Site5" type="Marker3D" parent="WaveSites"]
+position = Vector3(-23.0, 2.5, -62.0)
+
+[node name="Site6" type="Marker3D" parent="WaveSites"]
+position = Vector3(22.0, 2.5, -55.5)
+
+[node name="Pickups" type="Node3D" parent="."]
+
+[node name="LockerAmmo" type="Marker3D" parent="Pickups"]
+position = Vector3(4.53, -0.52, 11.49)
+
+[node name="BenchAmmo" type="Marker3D" parent="Pickups"]
+position = Vector3(5.9, -0.66, 13.91)
+
+[node name="Stations" type="Node3D" parent="."]
+
+[node name="Garden" type="Marker3D" parent="Stations"]
+position = Vector3(-11.4, 0.85, -3.55)
+script = ExtResource("5")
+id = &"garden"
+display_name = "Grow beds"
+
+[node name="Coop" type="Marker3D" parent="Stations"]
+position = Vector3(-5.5, 0.85, -3.55)
+script = ExtResource("5")
+id = &"coop"
+display_name = "Chicken coop"
+
+[node name="Bed" type="Marker3D" parent="Stations"]
+position = Vector3(6.55, 0.75, -3.65)
+script = ExtResource("5")
+id = &"bed"
+display_name = "Bunk"
+
+[node name="Meal" type="Marker3D" parent="Stations"]
+position = Vector3(4.85, 0.8, -4.7)
+script = ExtResource("5")
+id = &"meal"
+display_name = "Wood stove"
+
+[node name="Radio" type="Marker3D" parent="Stations"]
+position = Vector3(10.75, 0.9, -4.55)
+script = ExtResource("5")
+id = &"radio"
+display_name = "Shortwave radio"
+
+[node name="Water" type="Marker3D" parent="Stations"]
+position = Vector3(-8.6, -0.92, 11.02)
+script = ExtResource("5")
+id = &"water"
+display_name = "Water cistern"
+
+[node name="Wash" type="Marker3D" parent="Stations"]
+position = Vector3(-3.25, -0.92, 12.65)
+script = ExtResource("5")
+id = &"wash"
+display_name = "Wash basin"
+
+[node name="Arms" type="Marker3D" parent="Stations"]
+position = Vector3(4.5, -0.82, 11.15)
+script = ExtResource("5")
+id = &"arms"
+display_name = "Supply locker"
+
+[node name="Charger" type="Marker3D" parent="Stations"]
+position = Vector3(8.85, -0.85, 12.1)
+script = ExtResource("5")
+id = &"charger"
+display_name = "Torch dock"
+
+[node name="Exercise" type="Marker3D" parent="Stations"]
+position = Vector3(12.65, -0.95, 12.05)
+script = ExtResource("5")
+id = &"exercise"
+display_name = "Weights"
+
+[node name="Shed" type="Marker3D" parent="Stations"]
+position = Vector3(-10.6, 3.37, -20.6)
+script = ExtResource("5")
+id = &"shed"
+display_name = "Pump shed"
+
+[node name="Array" type="Marker3D" parent="Stations"]
+position = Vector3(9.7, 3.42, -20.5)
+script = ExtResource("5")
+id = &"array"
+display_name = "Solar array"

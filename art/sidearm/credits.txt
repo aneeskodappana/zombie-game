@@ -1,0 +1,6 @@
+Service Pistol, Mateusz Sadek, Poly Haven. CC0 1.0.
+https://polyhaven.com/a/service_pistol
+The game uses the assembled wood-grip variation as a cosmetic prop.
+
+Rustworn Revolver, Meshy AI model supplied by the user.
+The model is used as Maya’s secondary weapon and as a visible leg-holstered prop.

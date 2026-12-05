@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="WeaponData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://items/weapon_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+display_name = "SIDEARM"
+pickup_message = "Sidearm drawn."
+uses_revolver_model = false
+magazine = 24
+starting_reserve = 96
+reload_seconds = 3.2
+cooldown = 0.3
+damage = 1
+range_m = 52.0
+noise_seconds = 2.8

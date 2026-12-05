@@ -1,0 +1,59 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://actors/player/player.gd" id="1"]
+
+[sub_resource type="CapsuleShape3D" id="Body"]
+radius = 0.31
+height = 1.65
+
+[sub_resource type="SphereShape3D" id="CameraSweep"]
+radius = 0.17
+
+[node name="Eli" type="CharacterBody3D"]
+collision_layer = 2
+collision_mask = 69
+floor_snap_length = 0.55
+script = ExtResource("1")
+
+[node name="Body" type="CollisionShape3D" parent="."]
+position = Vector3(0, 0.825, 0)
+shape = SubResource("Body")
+
+[node name="Eyes" type="Node3D" parent="."]
+position = Vector3(0, 1.48, 0)
+rotation = Vector3(-0.11, 0, 0)
+
+[node name="Shoulder" type="SpringArm3D" parent="Eyes"]
+position = Vector3(0.58, 0.12, 0)
+collision_mask = 1
+shape = SubResource("CameraSweep")
+spring_length = 3.05
+margin = 0.08
+
+[node name="Tip" type="Node3D" parent="Eyes/Shoulder"]
+
+[node name="Camera3D" type="Camera3D" parent="Eyes/Shoulder"]
+top_level = true
+current = true
+fov = 73.0
+near = 0.05
+
+[node name="FaceArm" type="SpringArm3D" parent="."]
+position = Vector3(0, 1.55, 0)
+spring_length = 1.03
+collision_mask = 1
+margin = 0.04
+
+[node name="FaceCamera" type="Camera3D" parent="FaceArm"]
+fov = 38.0
+near = 0.025
+
+[node name="Fill" type="OmniLight3D" parent="FaceArm/FaceCamera"]
+visible = false
+position = Vector3(-0.22, 0.15, -0.18)
+light_color = Color(1, 0.93, 0.86, 1)
+light_energy = 0.48
+omni_range = 2.0
+
+[node name="BodyVisual" type="Node3D" parent="."]
+

@@ -1,0 +1,31 @@
+Maya player model, textures and run animation: Meshy AI model supplied by the user.
+The original run clip is kept. The walk animation is adapted from Grab3D’s Hiker.
+
+Eli hiker base mesh, skin, walk and run clips: Grab3D Hiker (CC0 1.0)
+https://grab3d.com/models/characters/hiker/?anim=walk
+The field jacket and hair palette were adapted for Blackpine Ridge.
+
+Infected stalker base mesh and skin: Grab3D Female Mechanic (CC0 1.0)
+https://grab3d.com/models/characters/female-mechanic/?anim=walk
+
+Infected runner base mesh and skin: Grab3D Man in T-Shirt and Jeans (CC0 1.0)
+https://grab3d.com/models/characters/man-in-t-shirt/
+
+The infected shambler uses the project’s generated infected character.
+
+Idle, shamble, jog, strike, hit and fall motion: KinemIQ Free Game Animations v1.0 (CC0 1.0),
+from Quaternius Universal Animation Library, retargeted to the Blackpine models.
+https://github.com/Kinemiq/free-game-animations/releases/tag/v1.0
+https://quaternius.com/packs/universalanimationlibrary.html
+
+The three additional infected use the user-supplied Meshy AI zombie trio, split,
+optimized, and skinned for the existing Blackpine infected animations.
+
+Grotesque Beast, the hunched creature, and Violet Wraith are user-supplied
+Meshy AI models. Their meshes and textures were optimized for gameplay.
+
+Companion dog model and coat texture: supplied by the user as gl1xu.glb.
+Companion rig and animations were created for Blackpine Ridge.
+
+Active companion model and textures: Guardian on the Porch, Meshy AI model
+supplied by the user. Rigged for the companion's idle, sit, trot, and run clips.

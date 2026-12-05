@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="EnemyData" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://actors/enemies/enemy_data.gd" id="1"]
+[ext_resource type="PackedScene" path="res://art/characters/infected-runner.glb" id="2"]
+
+[resource]
+script = ExtResource("1")
+display_name = "Runner"
+model = ExtResource("2")
+is_creature = false
+gait_style = 0
+faces_positive_z = true
+tint = Color(0.6706, 0.7137, 0.6902, 1)
+scale_range = Vector2(0.84, 0.97)
+collision_radius = 0.3
+body_height = 1.69
+health = 2
+speed_range = Vector2(3.45, 4.76)
+notice_range = Vector2(11.2, 15.5)
+reach = 1.45
+damage = 8.0
