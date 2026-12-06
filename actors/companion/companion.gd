@@ -6,6 +6,7 @@ extends CharacterBody3D
 signal died
 
 const CORPSE_SECONDS := 65.0
+const MESH_OPT := preload("res://core/mesh_opt.gd")
 
 @export var model: PackedScene = preload("res://art/characters/guardian-dog.glb")
 @export var follow_distance := 1.7
@@ -37,10 +38,19 @@ var _hit_flash := 0.0
 var _hit_flash_head := false
 var _fall_progress := 0.0
 
+var nearest_threat_dist := INF
+var nearest_threat_pos := Vector3.INF
+var _bark_cooldown := 0.0
+var _scent_nodes: Array[MeshInstance3D] = []
+var _scent_timer := 0.0
+var _scent_target := Vector3.INF
+var _happy_bounce := 0.0
+var bark_audio: AudioStreamPlayer3D
+
 func _ready() -> void:
 	set_process(false)
 	collision_layer = 0
-	collision_mask = Layers.BLOCKING
+	collision_mask = Layers.BLOCKING | Layers.SMALL_TREE
 	floor_snap_length = 0.36
 	health = Health.new()
 	health.name = "Health"
@@ -55,8 +65,8 @@ func _ready() -> void:
 	collider.position.y = 0.25
 	add_child(collider)
 	hit_area = Area3D.new()
-	hit_area.name = "DogHitbox"
-	hit_area.collision_layer = Layers.ENEMY
+	hit_area.name = "DogProtectArea"
+	hit_area.collision_layer = Layers.ANIMAL
 	hit_area.collision_mask = 0
 	hit_area.monitoring = false
 	hit_area.monitorable = false
@@ -68,8 +78,8 @@ func _ready() -> void:
 	hit_area.add_child(body_shape)
 	add_child(hit_area)
 	head_area = Area3D.new()
-	head_area.name = "DogHeadHitbox"
-	head_area.collision_layer = Layers.ENEMY
+	head_area.name = "DogHeadProtectArea"
+	head_area.collision_layer = Layers.ANIMAL
 	head_area.collision_mask = 0
 	head_area.monitoring = false
 	head_area.monitorable = false
@@ -87,6 +97,7 @@ func _ready() -> void:
 	agent.target_desired_distance = follow_distance
 	add_child(agent)
 	dog_visual = model.instantiate() as Node3D
+	MESH_OPT.simplify_scene_meshes(dog_visual, 18000)
 	dog_visual.rotation.y = PI
 	add_child(dog_visual)
 	var skeletons := dog_visual.find_children("*", "Skeleton3D", true, false)
@@ -102,16 +113,33 @@ func _ready() -> void:
 	yelp_audio.volume_db = -10.0
 	yelp_audio.max_distance = 45.0
 	add_child(yelp_audio)
+	bark_audio = AudioStreamPlayer3D.new()
+	bark_audio.stream = _bark_sample()
+	bark_audio.volume_db = -12.0
+	bark_audio.max_distance = 45.0
+	add_child(bark_audio)
 	_play(&"sit")
 	_sync_head_area()
 
 func follow(delta: float, leader: Vector3) -> void:
 	if dead or riding:
 		return
+	_bark_cooldown = maxf(0.0, _bark_cooldown - delta)
+	if _happy_bounce > 0.0:
+		_happy_bounce = maxf(0.0, _happy_bounce - delta)
+		dog_visual.position.y = absf(sin(_happy_bounce * 14.0)) * 0.10
+	elif dog_visual != null:
+		dog_visual.position.y = lerpf(dog_visual.position.y, 0.0, minf(1.0, delta * 12.0))
+	_update_scent_trail(delta)
 	last_leader = leader
 	var heading := Vector3.ZERO
 	var distance := flat_distance(leader)
-	if not waiting and distance > follow_distance:
+	if _scent_timer > 0.0 and _scent_target != Vector3.INF and not waiting and distance < 10.5:
+		var lead_dir := _scent_target - global_position
+		lead_dir.y = 0.0
+		if lead_dir.length() > 2.2:
+			heading = _next_step(global_position + lead_dir.normalized() * minf(5.5, lead_dir.length()))
+	elif not waiting and distance > follow_distance:
 		heading = _next_step(leader)
 	if heading.length_squared() > 0.01:
 		var speed := clampf(1.9 + distance * 0.55, walk_speed, max_speed)
@@ -134,10 +162,10 @@ func follow(delta: float, leader: Vector3) -> void:
 			respawn()
 	else:
 		blocked_time = 0.0
-	if pace > 0.25:
+	if pace > 0.22:
 		idle_time = 0.0
-		var running := pace > 3.85
-		var cadence := clampf(pace / (4.2 if running else 2.0), 0.58, 1.54)
+		var running := pace > 3.15
+		var cadence := clampf(pace / (4.5 if running else 2.2), 0.70, 1.45)
 		_play(&"run" if running else &"trot", cadence)
 	else:
 		idle_time += delta
@@ -187,7 +215,7 @@ func leave_vehicle(preferred: Vector3, fallback: Vector3) -> void:
 	if dead or not riding:
 		return
 	riding = false
-	collision_mask = Layers.BLOCKING
+	collision_mask = Layers.BLOCKING | Layers.SMALL_TREE
 	global_rotation = Vector3(0, global_rotation.y, 0)
 	var ray := PhysicsRayQueryParameters3D.create(preferred + Vector3.UP * 2.0, preferred - Vector3.UP * 1.5, Layers.WORLD)
 	var floor_hit := get_world_3d().direct_space_state.intersect_ray(ray)
@@ -205,33 +233,120 @@ func is_headshot(at: Vector3, collider: Object = null) -> bool:
 		return true
 	return head_area != null and at.distance_to(head_area.global_position) <= 0.26
 
-func react_to_hit(at: Vector3, shot_direction: Vector3, headshot: bool, _lethal: bool) -> void:
-	_hit_flash = 0.22 if headshot else 0.16
-	_hit_flash_head = headshot
-	waiting = false
-	var flat_dir := Vector3(shot_direction.x, 0.0, shot_direction.z)
-	if flat_dir.length_squared() > 0.0001 and not riding:
-		velocity = flat_dir.normalized() * (3.2 if headshot else 2.2)
-	_apply_hit_flash(1.0)
-	set_process(true)
-	if DisplayServer.get_name() != "headless" and yelp_audio != null:
-		yelp_audio.pitch_scale = randf_range(0.92, 1.08)
-		yelp_audio.play()
+func react_to_hit(_at: Vector3, _shot_direction: Vector3, _headshot: bool, _lethal: bool) -> void:
+	## Friendly fire disabled around companions: never harmed.
+	pass
 
 func die() -> void:
-	if dead:
+	## Companions are protected and never die.
+	pass
+
+func comfort_react() -> void:
+	_happy_bounce = 0.85
+	if DisplayServer.get_name() != "headless" and bark_audio != null:
+		bark_audio.pitch_scale = randf_range(1.12, 1.28)
+		bark_audio.play()
+
+func detect_threats(zombies: Array[Enemy], bonus_range := 0.0) -> bool:
+	nearest_threat_dist = INF
+	nearest_threat_pos = Vector3.INF
+	var sense_range := 20.0 + bonus_range
+	for walker in zombies:
+		if not is_instance_valid(walker) or walker.is_in_group("corpses"):
+			continue
+		var d := global_position.distance_to(walker.global_position)
+		if d < sense_range and d < nearest_threat_dist:
+			nearest_threat_dist = d
+			nearest_threat_pos = walker.global_position
+	if nearest_threat_dist < sense_range and _bark_cooldown <= 0.0:
+		_bark_cooldown = 11.0
+		if DisplayServer.get_name() != "headless" and bark_audio != null and not riding:
+			bark_audio.pitch_scale = randf_range(0.76, 0.88)
+			bark_audio.play()
+		return true
+	return false
+
+func start_scent_trail(target_pos: Vector3) -> void:
+	_scent_target = target_pos
+	_scent_timer = 14.0
+	if DisplayServer.get_name() != "headless" and bark_audio != null:
+		bark_audio.pitch_scale = 1.18
+		bark_audio.play()
+	_rebuild_scent_motes()
+
+func _rebuild_scent_motes() -> void:
+	for m in _scent_nodes:
+		if is_instance_valid(m):
+			m.queue_free()
+	_scent_nodes.clear()
+	if _scent_target == Vector3.INF or not is_inside_tree():
 		return
-	dead = true
-	waiting = false
-	riding = false
-	collision_mask = 0
-	hit_area.collision_layer = 0
-	head_area.collision_layer = 0
-	velocity = Vector3.ZERO
-	animation.stop(false)
-	set_process(true)
-	get_tree().create_timer(CORPSE_SECONDS).timeout.connect(queue_free)
-	died.emit()
+	var origin := global_position + Vector3.UP * 0.45
+	var delta_xz := Vector3(_scent_target.x - origin.x, 0.0, _scent_target.z - origin.z)
+	var dist := delta_xz.length()
+	if dist < 1.0:
+		return
+	var dir := delta_xz / dist
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(0.45, 0.92, 0.82, 0.82)
+	mat.emission_enabled = true
+	mat.emission = Color(0.32, 0.88, 0.78)
+	mat.emission_energy_multiplier = 2.2
+	var sphere := SphereMesh.new()
+	sphere.radius = 0.09
+	sphere.height = 0.18
+	for i in range(1, 9):
+		var step_dist := minf(dist, float(i) * 2.3)
+		var mote := MeshInstance3D.new()
+		mote.mesh = sphere
+		mote.material_override = mat
+		mote.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var pt := origin + dir * step_dist
+		var ray := PhysicsRayQueryParameters3D.create(pt + Vector3.UP * 6.0, pt - Vector3.UP * 8.0, Layers.WORLD)
+		var hit := get_world_3d().direct_space_state.intersect_ray(ray)
+		if not hit.is_empty():
+			pt.y = hit.position.y + 0.42
+		get_parent().add_child(mote)
+		mote.global_position = pt
+		_scent_nodes.append(mote)
+
+func _update_scent_trail(delta: float) -> void:
+	if _scent_timer <= 0.0:
+		return
+	_scent_timer = maxf(0.0, _scent_timer - delta)
+	var fade := clampf(_scent_timer / 3.0, 0.0, 1.0)
+	for i in range(_scent_nodes.size()):
+		var mote := _scent_nodes[i]
+		if is_instance_valid(mote):
+			mote.position.y += sin(_scent_timer * 3.5 + float(i)) * delta * 0.25
+			mote.scale = Vector3.ONE * (0.75 + 0.3 * sin(_scent_timer * 4.5 + float(i))) * fade
+	if _scent_timer <= 0.0:
+		for m in _scent_nodes:
+			if is_instance_valid(m):
+				m.queue_free()
+		_scent_nodes.clear()
+
+func _bark_sample() -> AudioStreamWAV:
+	const SAMPLE_RATE := 16000
+	const DURATION := 0.22
+	var count := int(SAMPLE_RATE * DURATION)
+	var bytes := PackedByteArray()
+	bytes.resize(count * 2)
+	var phase := 0.0
+	for i in range(count):
+		var t := float(i) / SAMPLE_RATE
+		var env := sin(PI * clampf(t / DURATION, 0.0, 1.0)) * exp(-t * 6.5)
+		var freq := lerpf(320.0, 520.0, sin(PI * clampf(t / 0.10, 0.0, 1.0)))
+		phase += TAU * freq / SAMPLE_RATE
+		var wave := (sin(phase) * 0.62 + sin(phase * 2.02) * 0.28 + sin(phase * 3.0) * 0.14) * env
+		bytes.encode_s16(i * 2, int(clampf(wave, -1.0, 1.0) * 25000.0))
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	stream.mix_rate = SAMPLE_RATE
+	stream.data = bytes
+	return stream
 
 func _process(delta: float) -> void:
 	if _hit_flash > 0.0:

@@ -128,6 +128,12 @@ func objective_target(_session) -> Vector3:
 func objective_name(_session) -> String:
 	return ""
 
+func nearest_discovery_target(_from: Vector3, _session) -> Dictionary:
+	return {}
+
+func is_in_cover(_at: Vector3) -> bool:
+	return false
+
 # --- Helpers -----------------------------------------------------------------
 
 func marker(path: NodePath) -> Node3D:
@@ -171,7 +177,7 @@ func _add_kill_zone() -> void:
 func _bake_navigation() -> void:
 	var mesh := NavigationMesh.new()
 	mesh.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
-	mesh.geometry_collision_mask = Layers.WORLD | Layers.FENCE
+	mesh.geometry_collision_mask = Layers.WORLD | Layers.FENCE | Layers.SMALL_TREE
 	mesh.geometry_source_geometry_mode = NavigationMesh.SOURCE_GEOMETRY_GROUPS_WITH_CHILDREN
 	mesh.geometry_source_group_name = &"navigation_source"
 	mesh.cell_size = 0.25

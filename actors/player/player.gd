@@ -40,6 +40,8 @@ var spawn_point := Vector3.ZERO
 
 var equipped := false
 var torch := false
+var uv_mode := false
+var first_person := false
 var hurt := 0.0
 var aiming := false
 var running := false
@@ -61,7 +63,7 @@ var _max_fall_speed := 0.0
 
 func _ready() -> void:
 	collision_layer = Layers.PLAYER
-	collision_mask = Layers.BLOCKING | Layers.ENEMY
+	collision_mask = Layers.BLOCKING | Layers.ENEMY | Layers.SMALL_TREE
 	shoulder.collision_mask = Layers.SOLID
 	face_arm.collision_mask = Layers.SOLID
 	spawn_point = global_position
@@ -96,7 +98,7 @@ func next_character() -> void:
 	_sync_camera(0.0)
 	actor.transform = previous.transform
 	actor.visible = previous.visible
-	actor.use_revolver(previous.revolver_selected)
+	actor.use_weapon_kind(previous.revolver_selected, previous.sniper_selected, previous.crossbow_selected)
 	var session = get_parent()
 	if session.driving():
 		actor.drive_pose(session.cruiser.driver_frame(), session.cruiser.driver_wheel(), session.cruiser.steering_pose, 0.0)
@@ -104,6 +106,24 @@ func next_character() -> void:
 		actor.animate(0.0, 0.0, false, false, equipped, false, 0.0, eyes.rotation.x)
 	previous.hide()
 	previous.queue_free()
+
+func toggle_first_person() -> void:
+	first_person = not first_person
+	_sync_camera(0.0)
+
+func toggle_uv_mode() -> void:
+	uv_mode = not uv_mode
+	if uv_mode:
+		torch = true
+		flashlight.light_color = Color("#9b5eff")
+		flashlight.light_energy = 4.4
+		flashlight.spot_range = 17.5
+		flashlight.spot_angle = 29.0
+	else:
+		flashlight.light_color = Color("#ffe2ac")
+		flashlight.light_energy = 3.7
+		flashlight.spot_range = 24.0
+		flashlight.spot_angle = 25.0
 
 func set_face_view(enabled: bool) -> void:
 	if enabled:
@@ -378,23 +398,24 @@ func scope_magnification() -> float:
 func _sync_camera(delta: float) -> void:
 	var zoom_fov := target_zoom_fov()
 	var scoped_aim := aiming and zoom_fov > 0.0
-	var target_len := 0.0 if scoped_aim else (2.25 if aiming else 3.05)
-	var target_x := 0.0 if scoped_aim else (0.72 if aiming else 0.58)
+	var fp_active := first_person or scoped_aim
+	var target_len := 0.0 if fp_active else (2.25 if aiming else 3.05)
+	var target_x := 0.0 if fp_active else (0.72 if aiming else 0.58)
 	var target_fov := zoom_fov if scoped_aim else (62.0 if aiming else (74.5 if running else _base_fov))
 	if delta <= 0.0:
 		shoulder.spring_length = target_len
 		shoulder.position.x = target_x
-		_cam_dist = 0.0 if scoped_aim else shoulder.get_hit_length()
+		_cam_dist = 0.0 if fp_active else shoulder.get_hit_length()
 		camera.fov = target_fov
 		scope_blend = 1.0 if scoped_aim else 0.0
 	else:
-		var arm_rate := 18.0 if scoped_aim else 9.0
+		var arm_rate := 18.0 if fp_active else 9.0
 		var arm_blend := 1.0 - exp(-arm_rate * delta)
 		shoulder.spring_length = lerpf(shoulder.spring_length, target_len, arm_blend)
 		shoulder.position.x = lerpf(shoulder.position.x, target_x, arm_blend)
-		var hit_dist := shoulder.get_hit_length()
-		var dist_rate := 32.0 if scoped_aim else (22.0 if hit_dist < _cam_dist else 6.5)
-		_cam_dist = lerpf(_cam_dist, hit_dist, 1.0 - exp(-dist_rate * delta))
+		var hit_dist := 0.0 if fp_active else shoulder.get_hit_length()
+		var dist_rate := 32.0 if fp_active else (22.0 if hit_dist < _cam_dist else 6.5)
+		_cam_dist = minf(lerpf(_cam_dist, hit_dist, 1.0 - exp(-dist_rate * delta)), hit_dist)
 		var fov_rate := 13.0 if scoped_aim else 9.5
 		camera.fov = lerpf(camera.fov, target_fov, 1.0 - exp(-fov_rate * delta))
 		var target_scope := clampf(1.0 - _cam_dist / 1.1, 0.0, 1.0) if scoped_aim else 0.0
@@ -408,4 +429,6 @@ func _process(delta: float) -> void:
 		_sync_camera(delta)
 
 func muzzle_position() -> Vector3:
-	return actor.barrel.global_position
+	if actor != null and actor.visible:
+		return actor.barrel.global_position
+	return eyes.global_position + (-eyes.global_basis.z * 0.48 + eyes.global_basis.x * 0.16 - eyes.global_basis.y * 0.12)

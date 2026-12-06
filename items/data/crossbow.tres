@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="WeaponData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://items/weapon_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+display_name = "CROSSBOW"
+pickup_message = "Hunting crossbow drawn. Silent bolts."
+uses_revolver_model = false
+uses_sniper_model = false
+uses_crossbow_model = true
+quiet = true
+zoom_fov = 48.0
+zoom_levels = PackedFloat32Array(48, 32)
+magazine = 1
+starting_reserve = 14
+reload_seconds = 1.5
+cooldown = 0.45
+damage = 2
+range_m = 68.0
+noise_seconds = 0.35

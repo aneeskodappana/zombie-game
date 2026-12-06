@@ -7,12 +7,15 @@ extends CharacterBody3D
 signal died
 
 const MOTION := preload("res://actors/shared/human_motion.gd")
+const MESH_OPT := preload("res://core/mesh_opt.gd")
 const CREATURE_GAIT := preload("res://actors/enemies/creature_gait.gd")
+const FIRE_FX := preload("res://core/fire_fx.gd")
 const SNEAK_SPOT_METERS := 3.0
 const CORPSE_SECONDS := 65.0
 const DOWN_SECONDS := 2.8
 const CREATURE_FALL_SECONDS := 0.70
 const TONGUE_LASH_SECONDS := 0.36
+const VEHICLE_CONTACT_BREACH_SECONDS := 2.4
 
 @export var data: EnemyData
 ## Below this height the enemy is returned home (keeps it out of the bunker). Set by the world.
@@ -39,6 +42,8 @@ var roam_time := 0.0
 var bias := 0.0
 var body_scale := 1.0
 var detected_distance := 13.0
+var investigate_pos := Vector3.INF
+var investigate_timer := 0.0
 var down_time := 0.0
 var fall_time := 0.0
 var standing_hitbox: CollisionShape3D
@@ -57,7 +62,15 @@ var _hit_lean := 0.0
 var _hit_back := 0.0
 var _hit_twist := 0.0
 var _death_slide := Vector3.ZERO
+var _corpse_jolt := 0.0
+var _corpse_roll_sign := 1.0
 var _fall_start := 0.0
+var burn_time := 0.0
+var fire_exposure := 0.0
+var vehicle_contact_time := 0.0
+var _in_fire := false
+var _burn_tick := 0.0
+var _fire_fx: GPUParticles3D
 
 func _ready() -> void:
 	set_process(false)
@@ -104,10 +117,10 @@ func _ready() -> void:
 	downed_hitbox.monitorable = false
 	var prone_shape := CollisionShape3D.new()
 	var prone_capsule := CapsuleShape3D.new()
-	prone_capsule.radius = 0.24 * body_scale
-	prone_capsule.height = 1.44 * body_scale
+	prone_capsule.radius = 0.28 * body_scale
+	prone_capsule.height = 1.65 * body_scale
 	prone_shape.shape = prone_capsule
-	prone_shape.position = Vector3(0, 0.24, 0.42) * body_scale
+	prone_shape.position = Vector3(0, 0.26, 0.42) * body_scale
 	prone_shape.rotation.x = PI * 0.5
 	if data.is_creature:
 		prone_capsule.radius = capsule.radius * 0.73
@@ -136,6 +149,7 @@ func _ready() -> void:
 		motion.create(data.model, self, data.faces_positive_z, Color.WHITE.lerp(data.tint, rng.randf_range(0.24, 0.87)))
 		motion.model.scale = Vector3.ONE * body_scale
 	_collect_hit_materials(self)
+	MESH_OPT.simplify_scene_meshes(self, 22000)
 	_sync_head_hitbox()
 	var overlap := Vector2.from_angle(rng.randf() * TAU)
 	drift = home + Vector3(overlap.x, 0, overlap.y) * rng.randf_range(0.9, 3.1)
@@ -158,33 +172,79 @@ func _ready() -> void:
 	add_child(agent)
 	add_to_group("wanderers")
 
-func step(delta: float, target: Vector3, exposed: bool, noisy: bool, torch: bool, sneaking := false, siege_target := Vector3.INF) -> bool:
+func hear_sound(at: Vector3, radius: float, duration := 8.5, force_distract := false) -> void:
+	if is_in_group("corpses") or down_time > 0.0:
+		return
+	var eff_radius := radius * (data.hearing_sensitivity if data != null else 1.0)
+	if global_position.distance_to(at) <= eff_radius:
+		investigate_pos = at
+		investigate_timer = duration
+		if force_distract:
+			alert = false
+			windup = 0.0
+		_groan()
+
+func step(delta: float, target: Vector3, exposed: bool, noisy: bool, torch: bool, sneaking := false, siege_target := Vector3.INF, vehicle: Node3D = null, sight_multiplier := 1.0, is_night := false) -> bool:
+	_update_fire(delta, vehicle)
+	if is_in_group("corpses"):
+		return false
 	if down_time > 0.0:
 		_advance_knockdown(delta)
 		return false
 	stun = maxf(0.0, stun - delta)
 	attack_recovery = maxf(0, attack_recovery - delta)
 	strike_time = maxf(0, strike_time - delta)
+	if investigate_timer > 0.0:
+		investigate_timer = maxf(0.0, investigate_timer - delta)
+		if investigate_timer <= 0.0 or (investigate_pos != Vector3.INF and global_position.distance_to(investigate_pos) < 1.35):
+			investigate_timer = 0.0
+			investigate_pos = Vector3.INF
 	roam_time -= delta
 	if roam_time <= 0:
 		roam_time = rng.randf_range(2.8, 7.0)
 		drift = home + Vector3(rng.randf_range(-3.2, 3.2), 0, rng.randf_range(-2.7, 2.3))
+	var in_vehicle := vehicle != null and is_instance_valid(vehicle) and not bool(vehicle.get("destroyed")) and bool(vehicle.get("occupied"))
 	var toward := target - global_position
 	toward.y = 0
-	var distance := toward.length()
+	var distance := _distance_to_vehicle_hull(vehicle) if in_vehicle else toward.length()
+	var line_exclude: Array[RID] = []
+	if in_vehicle and vehicle is CollisionObject3D:
+		line_exclude.append((vehicle as CollisionObject3D).get_rid())
+	var hearing := data.hearing_sensitivity if data != null else 1.0
 	if exposed and not alert:
-		var sight_range := SNEAK_SPOT_METERS if sneaking else detected_distance
+		var sight_range := (SNEAK_SPOT_METERS if sneaking else detected_distance) * sight_multiplier
+		if is_night and not sneaking:
+			sight_range *= 1.15
 		var range_m := sight_range + (5.7 if torch else 0.0)
-		alert = noisy and distance < 24.0 or distance < range_m and _has_line(target + Vector3(0, 1.07, 0))
-		if alert:
+		var direct_sight := distance < range_m and _has_line(target + Vector3(0, 1.07, 0), line_exclude)
+		if direct_sight or (noisy and distance < 5.5):
+			alert = true
+			investigate_timer = 0.0
+			investigate_pos = Vector3.INF
+			_groan()
+		elif noisy and distance < 24.0 * hearing and investigate_timer <= 0.5:
+			investigate_pos = target
+			investigate_timer = 5.5
 			_groan()
 	elif not exposed:
 		alert = false
 		windup = 0.0
+	elif alert and sneaking and distance > 18.0 and not _has_line(target + Vector3(0, 1.07, 0), line_exclude):
+		# Breaking line of sight while sneaking drops aggro into investigation at last seen spot.
+		alert = false
+		investigate_pos = target
+		investigate_timer = 4.5
+	var reach := data.reach
+	if in_vehicle and distance <= reach + 0.25:
+		vehicle_contact_time += delta
+		if burn_time > 0.0:
+			vehicle.call("ignite", 5.5, true)
+	else:
+		vehicle_contact_time = maxf(0.0, vehicle_contact_time - delta * 1.5)
 	var attack_landed := false
 	var lunge := false
-	var reach := data.reach
-	if exposed and alert and distance < reach - 0.16 and attack_recovery <= 0 and windup <= 0 and stun <= 0.0:
+	var strike_reach := reach + (0.20 if in_vehicle else -0.16)
+	if exposed and alert and distance < strike_reach and attack_recovery <= 0 and windup <= 0 and stun <= 0.0:
 		windup = rng.randf_range(0.33, 0.54)
 		attack_recovery = rng.randf_range(1.35, 1.73)
 		strike_time = 0.96 / motion.pace_factor
@@ -196,9 +256,17 @@ func step(delta: float, target: Vector3, exposed: bool, noisy: bool, torch: bool
 		windup -= delta
 		if windup <= 0:
 			lunge = true
-			attack_landed = exposed and distance < reach and _has_line(target + Vector3(0, 1.0, 0))
+			var hit_reach := reach + (0.30 if in_vehicle else 0.0)
+			if exposed and distance < hit_reach and _has_line(target + Vector3(0, 1.0, 0), line_exclude):
+				if in_vehicle:
+					vehicle.call("take_damage", data.damage * 0.9, false)
+					if vehicle_contact_time >= VEHICLE_CONTACT_BREACH_SECONDS:
+						attack_landed = true
+				else:
+					attack_landed = true
 	var approaching_fence := not exposed and siege_target != Vector3.INF
-	var goal := target if alert else (siege_target if approaching_fence else drift)
+	var investigating := exposed and not alert and investigate_timer > 0.0 and investigate_pos != Vector3.INF
+	var goal := target if alert else (investigate_pos if investigating else (siege_target if approaching_fence else drift))
 	var offset := goal - global_position
 	offset.y = 0
 	var move := _path_direction(goal, offset)
@@ -210,14 +278,14 @@ func step(delta: float, target: Vector3, exposed: bool, noisy: bool, torch: bool
 	var rush := 1.0 + sin(pace * 0.59 + bias * 6.8) * 0.14
 	var approach_speed := clampf(base_speed * 0.65, 0.72, 1.15)
 	var stun_scale := 1.0 if stun <= 0.0 else lerpf(0.28, 1.0, 1.0 - clampf(stun / 0.55, 0.0, 1.0))
-	var speed := (base_speed * rush if alert else (approach_speed if approaching_fence else (0.66 + bias * 0.48))) * stun_scale
+	var speed := (base_speed * rush if alert else (base_speed * 0.84 if investigating else (approach_speed if approaching_fence else (0.66 + bias * 0.48)))) * stun_scale
 	if windup > 0:
 		speed *= 0.19
 	elif lunge:
 		speed *= 1.36
 	elif strike_time > 0.32:
 		speed *= 0.41
-	if settled_at_fence or offset.length() <= 0.84:
+	if settled_at_fence or (in_vehicle and distance <= 0.48) or (not in_vehicle and offset.length() <= 0.84):
 		speed = 0.0
 	var desired := move * speed
 	if agent.avoidance_enabled and _navigation_ready():
@@ -284,9 +352,59 @@ func _set_tongue_pose(sway: float, lash: float) -> void:
 	tongue_mesh.set_blend_shape_value(tongue_shapes.y, maxf(0.0, sway))
 	tongue_mesh.set_blend_shape_value(tongue_shapes.z, lash)
 
-func _has_line(target: Vector3) -> bool:
-	var sight := PhysicsRayQueryParameters3D.create(global_position + Vector3(0, 1.38, 0), target, Layers.SOLID)
+func _has_line(target: Vector3, exclude: Array[RID] = []) -> bool:
+	var sight := PhysicsRayQueryParameters3D.create(global_position + Vector3(0, 1.38, 0), target, Layers.SOLID, exclude)
 	return get_world_3d().direct_space_state.intersect_ray(sight).is_empty()
+
+func _distance_to_vehicle_hull(vehicle: Node3D) -> float:
+	if vehicle == null or not is_instance_valid(vehicle):
+		return INF
+	var local := vehicle.to_local(global_position)
+	var half := Vector2(0.92, 1.96)
+	var dx := maxf(0.0, absf(local.x) - half.x)
+	var dz := maxf(0.0, absf(local.z) - half.y)
+	return Vector2(dx, dz).length()
+
+func ignite(duration := 5.5, in_source := false) -> void:
+	if is_in_group("corpses"):
+		return
+	burn_time = maxf(burn_time, duration)
+	if in_source:
+		_in_fire = true
+	if _fire_fx == null:
+		_fire_fx = FIRE_FX.make_flame_particles(0.28 * body_scale, 16, Vector2(0.42, 0.58) * body_scale, 1.5)
+		_fire_fx.position = Vector3(0.0, 0.9 * body_scale, 0.0)
+		add_child(_fire_fx)
+	_fire_fx.emitting = true
+
+func _update_fire(delta: float, vehicle: Node3D = null) -> void:
+	if FIRE_FX.in_fire_source(self, 0.30):
+		ignite(5.5, true)
+	if vehicle != null and is_instance_valid(vehicle) and bool(vehicle.get("burning")) and _distance_to_vehicle_hull(vehicle) <= 1.20:
+		ignite(5.5, true)
+	if burn_time > 0.0:
+		burn_time = maxf(0.0, burn_time - delta)
+		fire_exposure += delta * (1.6 if _in_fire else 1.0)
+		if fire_exposure >= 0.4 and is_inside_tree():
+			for node in get_tree().get_nodes_in_group("wanderers"):
+				if node != self and is_instance_valid(node) and node is Enemy:
+					var other := node as Enemy
+					if other.burn_time <= 0.2 and global_position.distance_squared_to(other.global_position) <= 1.15:
+						other.ignite(4.5, false)
+		var interval := maxf(0.28, (0.52 if _in_fire else 1.10) - fire_exposure * 0.09)
+		_burn_tick += delta
+		if _burn_tick >= interval:
+			_burn_tick = 0.0
+			var dmg := 2 if (_in_fire and fire_exposure >= 3.0) else 1
+			_hit_flash = 0.14
+			_hit_flash_head = false
+			_apply_hit_flash(0.75)
+			health.damage(dmg, global_position + Vector3.UP * 0.85, Vector3.UP)
+	else:
+		fire_exposure = maxf(0.0, fire_exposure - delta * 0.5)
+		if _fire_fx != null and _fire_fx.emitting:
+			_fire_fx.emitting = false
+	_in_fire = false
 
 func _navigation_ready() -> bool:
 	return NavigationServer3D.map_get_iteration_id(agent.get_navigation_map()) > 0
@@ -368,9 +486,17 @@ func die() -> void:
 	collision_layer = 0
 	collision_mask = 0
 	head_hitbox.collision_layer = 0
-	downed_hitbox.collision_layer = 0
+	downed_hitbox.collision_layer = Layers.ENEMY
 	velocity = Vector3.ZERO
 	breathing.stop()
+	if _fire_fx != null:
+		for entry in _hit_mats:
+			var mat: StandardMaterial3D = entry.mat
+			mat.albedo_color = Color(entry.albedo).darkened(0.55)
+		get_tree().create_timer(2.2).timeout.connect(func() -> void:
+			if is_instance_valid(_fire_fx):
+				_fire_fx.emitting = false
+		)
 	if creature_visual == null:
 		if down_time <= 0.0:
 			_fall_start = motion.collapse_start_time()
@@ -391,6 +517,20 @@ func die() -> void:
 func _on_died() -> void:
 	die()
 
+func react_to_corpse_shot(at: Vector3, shot_direction: Vector3, strength := 1.0) -> void:
+	var flat_dir := Vector3(shot_direction.x, 0.0, shot_direction.z)
+	if flat_dir.length_squared() > 0.0001:
+		flat_dir = flat_dir.normalized()
+		_death_slide += flat_dir * (2.35 * strength)
+	var hit_side := clampf(to_local(at).x, -1.0, 1.0)
+	_corpse_roll_sign = 1.0 if hit_side >= 0.0 else -1.0
+	_corpse_jolt = 0.28
+	rotation.y += _corpse_roll_sign * 0.09 * strength
+	_hit_flash = 0.11
+	_hit_flash_head = false
+	_apply_hit_flash(0.6)
+	set_process(true)
+
 func _process(delta: float) -> void:
 	var length := _fall_length()
 	var fall_rate := 1.65 if creature_visual == null else 1.45
@@ -402,6 +542,18 @@ func _process(delta: float) -> void:
 		motion.advance_fall(step_delta, fall_time, _hit_back * recoil_fade, _hit_twist * recoil_fade)
 	else:
 		_sample_fall()
+	if _corpse_jolt > 0.0:
+		_corpse_jolt = maxf(0.0, _corpse_jolt - delta)
+		var j := sin((_corpse_jolt / 0.28) * PI)
+		if creature_visual != null:
+			creature_visual.position.y += j * 0.10
+			creature_visual.rotation.x += _corpse_roll_sign * j * 0.18
+		elif motion.model != null:
+			motion.model.position.y = j * 0.09
+			motion.model.rotation.z = _corpse_roll_sign * j * 0.18
+	elif creature_visual == null and motion.model != null and is_in_group("corpses"):
+		motion.model.position.y = 0.0
+		motion.model.rotation.z = 0.0
 	if _death_slide.length_squared() > 0.0001:
 		var step_vec := _death_slide * delta
 		var space := get_world_3d().direct_space_state
@@ -414,7 +566,7 @@ func _process(delta: float) -> void:
 				global_position = Vector3(next_xz.x, ground.position.y + 0.02, next_xz.z)
 		_death_slide = _death_slide.move_toward(Vector3.ZERO, delta * 5.2)
 	_update_hit_fx(delta)
-	if fall_time >= length and _hit_flash <= 0.0 and _hit_lean <= 0.0 and _death_slide.length_squared() <= 0.0001:
+	if fall_time >= length and _hit_flash <= 0.0 and _hit_lean <= 0.0 and _corpse_jolt <= 0.0 and _death_slide.length_squared() <= 0.0001:
 		set_process(false)
 
 func world_floor_ok(at: Vector3) -> bool:

@@ -11,9 +11,12 @@ const HAZARD := 1 << 5           ## Layer 6: kill zones and other trigger areas.
 const DOOR := 1 << 6             ## Layer 7: moving gates and doors (solid, but left out of the navigation mesh).
 const FENCE := 1 << 7            ## Layer 8: see-through grid fence (blocks bodies & carves navmesh, bullets/sight pass through).
 const GATE := 1 << 8             ## Layer 9: see-through moving grid gate (blocks bodies, bullets/sight pass through, left out of navmesh).
+const SMALL_TREE := 1 << 9       ## Layer 10: small saplings that block pedestrians/navmesh but yield to vehicles.
+const ANIMAL := 1 << 10          ## Layer 11: companions and wildlife (protected: never targets of weapons).
+const BARS := 1 << 11            ## Layer 12: steel gate/fence bars & frames (bullets collide; hollow gaps pass).
 
 ## Common masks.
 const BLOCKING := WORLD | DOOR | FENCE | GATE                     ## Solid things characters can't pass.
 const SOLID := WORLD | DOOR                                       ## What blocks sight lines, shots and cameras.
-const SHOTS := WORLD | DOOR | ENEMY                               ## What a bullet can hit.
-const WALKERS := WORLD | DOOR | FENCE | GATE | PLAYER | ENEMY     ## What enemies bump into.
+const SHOTS := WORLD | DOOR | ENEMY | BARS                        ## What a bullet can hit (never animals).
+const WALKERS := WORLD | DOOR | FENCE | GATE | PLAYER | ENEMY | SMALL_TREE     ## What enemies bump into.

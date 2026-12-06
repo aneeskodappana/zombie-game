@@ -29,7 +29,7 @@ var _base_moon_energy := 0.46
 var _base_moon_color := Color("#a7bded")
 var _base_ambient_energy := 0.22
 var _base_fog_color := Color("#182530")
-var _base_fog_density := 0.017
+var _base_fog_density := 0.0085
 var _rain_shader_mat: ShaderMaterial
 var _storm_rain_mat: ShaderMaterial
 var _bolt_rig: Node3D
@@ -48,17 +48,25 @@ const WATCHTOWER_SIZE := 3.2
 const WATCHTOWER_HEIGHT := 3.55
 const SOIL_TERRAIN := preload("res://worlds/blackpine/soil_terrain.gd")
 const WILD_ANIMAL := preload("res://actors/wildlife/wild_animal.gd")
+const RESCUE_ANIMAL := preload("res://actors/wildlife/rescue_animal.gd")
 const CROW := preload("res://actors/wildlife/crow.gd")
 const TREE_VARIETIES := [
 	{"scene": "res://art/forest/trees/BirchTree_1.glb", "base_h": 3.57, "radius": 0.20, "tint": Color(0.50, 0.55, 0.46)},
-	{"scene": "res://art/forest/trees/BirchTree_3.glb", "base_h": 3.57, "radius": 0.20, "tint": Color(0.48, 0.53, 0.44)},
-	{"scene": "res://art/forest/trees/BirchTree_Dead_1.glb", "base_h": 3.10, "radius": 0.16, "tint": Color(0.42, 0.42, 0.39)},
+	{"scene": "res://art/forest/trees/BirchTree_3.glb", "base_h": 3.50, "radius": 0.20, "tint": Color(0.48, 0.54, 0.44)},
+	{"scene": "res://art/forest/trees/BirchTree_Dead_1.glb", "base_h": 3.35, "radius": 0.19, "tint": Color(0.44, 0.41, 0.37)},
 	{"scene": "res://art/forest/trees/CommonTree_1.glb", "base_h": 2.68, "radius": 0.24, "tint": Color(0.46, 0.56, 0.44)},
 	{"scene": "res://art/forest/trees/CommonTree_Autumn_2.glb", "base_h": 2.74, "radius": 0.24, "tint": Color(0.54, 0.42, 0.34)},
 	{"scene": "res://art/forest/trees/CommonTree_Dead_1.glb", "base_h": 2.60, "radius": 0.22, "tint": Color(0.44, 0.41, 0.37)},
 	{"scene": "res://art/forest/trees/Willow_1.glb", "base_h": 2.95, "radius": 0.24, "tint": Color(0.44, 0.54, 0.43)},
 	{"scene": "res://art/forest/trees/Willow_Dead_2.glb", "base_h": 2.95, "radius": 0.22, "tint": Color(0.44, 0.42, 0.38)},
 ]
+const REAL_PINE_GLTF := "res://art/forest/real_trees/pine_sapling_small/pine_sapling_small_1k.gltf"
+const REAL_FIR_GLTF := "res://art/forest/real_trees/fir_sapling/fir_sapling_1k.gltf"
+const REAL_SHRUB_GLTF := "res://art/forest/real_trees/shrub_02/shrub_02_1k.gltf"
+const REAL_FERN_GLTF := "res://art/forest/real_trees/fern_02/fern_02_1k.gltf"
+const REAL_BERRY_BUSH_GLB := "res://art/forest/trees/berry-bush.glb"
+const REAL_DEAD_TRUNK_A := "res://art/forest/real_trees/dead_tree_trunk/dead_tree_trunk_1k.gltf"
+const REAL_DEAD_TRUNK_B := "res://art/forest/real_trees/dead_tree_trunk_02/dead_tree_trunk_02_1k.gltf"
 const VINTAGE_LIGHT := preload("res://art/fixtures/vintage-ceiling-light.glb")
 const WALL_LANTERN := preload("res://art/fixtures/gold-wall-lantern.glb")
 const AMBER_PENDANT := preload("res://art/fixtures/amber-pendant.glb")
@@ -72,10 +80,13 @@ const FENCE_HALF_WIDTH := 16.65
 const GATE_WIDTH := 5.5
 const GATE_HEIGHT := 2.34
 var gate: AnimatableBody3D
+var gate_bars: StaticBody3D
 var gate_open := false
 var gate_center := Vector3.ZERO
 var gate_shape: BoxShape3D
 
+const BUNKER_WALL_H := 4.35
+const UTILITY_WALL_H := 4.30
 const HATCH_TOP := Vector3(0, 1.1, -5.95)
 const HATCH_EXIT := Vector3(0, 3.6, -12.85)
 const UPPER_STAIRS := Vector3(0, 1, 5.06)
@@ -86,7 +97,8 @@ var ammo_display: Node3D
 var ammo_collected := false
 var tower_ammo_display: Node3D
 var tower_ammo_collected := false
-var tower_deck_y := 6.05
+var tower_level1_y := 6.05
+var tower_deck_y := 8.45
 var _roadblocks: Array[Vector2] = []
 var _pole_records: Array[Dictionary] = []
 var _spark_lights: Array[Dictionary] = []
@@ -95,8 +107,23 @@ var _cache_displays: Dictionary = {}
 var _cache_collected: Dictionary = {}
 var _wildlife: Array[Node3D] = []
 var _crows: Array[Node3D] = []
+var _rescue_animals: Array[Node3D] = []
+var _clue_nodes: Dictionary = {}
+var _uv_decals: Array[MeshInstance3D] = []
+var _shrub_positions := PackedVector2Array()
 var _perch_points: Array[Vector3] = []
-var _tree_scenes: Array[PackedScene] = []
+var _tree_positions := PackedVector2Array()
+var _real_tree_count := 0
+const MESH_OPT := preload("res://core/mesh_opt.gd")
+var _variety_tree_count := 0
+const SMALL_TREE_MAX_HEIGHT := 5.8
+const SMALL_TREE_CELL := 8.0
+var _small_tree_grid := {}
+var _falling_trees: Array[Dictionary] = []
+var _box_mesh_cache := {}
+var _cylinder_mesh_cache := {}
+var _sphere_mesh_shared: SphereMesh
+var _grid_mesh_cache := {}
 
 func build() -> void:
 	_create_materials()
@@ -104,6 +131,9 @@ func build() -> void:
 	_bunker()
 	_surface()
 	_build_pickups()
+	_build_sanctuary_pen()
+	_build_rescue_animals()
+	_build_clues()
 	_vehicle_blockers()
 	_build_weather()
 	_build_distant_fire()
@@ -165,7 +195,7 @@ func _environment() -> void:
 	sky_shader.set_shader_parameter("day_map", preload("res://art/forest/sky-day.jpg"))
 	var night := Sky.new()
 	night.radiance_size = Sky.RADIANCE_SIZE_64
-	night.process_mode = Sky.PROCESS_MODE_REALTIME
+	night.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 	night.sky_material = sky_shader
 	sky.sky = night
 	sky.background_color = Color("#121c28")
@@ -175,7 +205,7 @@ func _environment() -> void:
 	sky.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	sky.fog_enabled = true
 	sky.fog_light_color = Color("#182530")
-	sky.fog_density = 0.017
+	sky.fog_density = _base_fog_density
 	sky.fog_sky_affect = 0.42
 	sky.fog_height = 2.8
 	sky.fog_height_density = 0.10
@@ -188,6 +218,7 @@ func _environment() -> void:
 	moon.light_color = Color("#a7bded")
 	moon.light_energy = 0.46
 	moon.shadow_enabled = true
+	moon.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	moon.directional_shadow_max_distance = 40
 	add_child(moon)
 	set_time_of_day(1300.0)
@@ -215,8 +246,12 @@ func set_time_of_day(minutes: float) -> void:
 
 func box(at: Vector3, size: Vector3, surface: Material, parent: Node3D = null, solid := false) -> MeshInstance3D:
 	var model := MeshInstance3D.new()
-	var shape := BoxMesh.new()
-	shape.size = size
+	var key := Vector3i(roundi(size.x * 1000.0), roundi(size.y * 1000.0), roundi(size.z * 1000.0))
+	var shape: BoxMesh = _box_mesh_cache.get(key)
+	if shape == null:
+		shape = BoxMesh.new()
+		shape.size = size
+		_box_mesh_cache[key] = shape
 	model.mesh = shape
 	model.material_override = surface
 	model.position = at
@@ -233,12 +268,13 @@ func box(at: Vector3, size: Vector3, surface: Material, parent: Node3D = null, s
 
 func round_piece(at: Vector3, size: Vector3, surface: Material, parent: Node3D = null) -> MeshInstance3D:
 	var orb := MeshInstance3D.new()
-	var mesh := SphereMesh.new()
-	mesh.radius = 0.5
-	mesh.height = 1
-	mesh.radial_segments = 10
-	mesh.rings = 5
-	orb.mesh = mesh
+	if _sphere_mesh_shared == null:
+		_sphere_mesh_shared = SphereMesh.new()
+		_sphere_mesh_shared.radius = 0.5
+		_sphere_mesh_shared.height = 1
+		_sphere_mesh_shared.radial_segments = 10
+		_sphere_mesh_shared.rings = 5
+	orb.mesh = _sphere_mesh_shared
 	orb.scale = size
 	orb.material_override = surface
 	orb.position = at
@@ -247,11 +283,16 @@ func round_piece(at: Vector3, size: Vector3, surface: Material, parent: Node3D =
 
 func cylinder(at: Vector3, radius: float, height: float, surface: Material, parent: Node3D = null, top := -1.0) -> MeshInstance3D:
 	var model := MeshInstance3D.new()
-	var mesh := CylinderMesh.new()
-	mesh.radial_segments = 12
-	mesh.bottom_radius = radius
-	mesh.top_radius = radius if top < 0 else top
-	mesh.height = height
+	var eff_top := radius if top < 0 else top
+	var key := Vector3i(roundi(radius * 1000.0), roundi(eff_top * 1000.0), roundi(height * 1000.0))
+	var mesh: CylinderMesh = _cylinder_mesh_cache.get(key)
+	if mesh == null:
+		mesh = CylinderMesh.new()
+		mesh.radial_segments = 12
+		mesh.bottom_radius = radius
+		mesh.top_radius = eff_top
+		mesh.height = height
+		_cylinder_mesh_cache[key] = mesh
 	model.mesh = mesh
 	model.material_override = surface
 	model.position = at
@@ -268,62 +309,76 @@ func light(at: Vector3, color: Color, energy: float, radius: float, shadows := f
 	lamp.shadow_enabled = shadows
 	add_child(lamp)
 
-func _sign(text: String, at: Vector3, angle := 0.0, size := 42, parent: Node3D = null) -> void:
-	var label := Label3D.new()
-	label.text = text
-	label.position = at
-	label.rotation.y = angle
-	label.pixel_size = 0.005
-	label.font_size = size
-	label.outline_size = 7
-	label.modulate = Color("#e6cd9e")
-	label.shaded = false
-	(self if parent == null else parent).add_child(label)
+func _sign(_text: String, _at: Vector3, _angle := 0.0, _size := 42, _parent: Node3D = null) -> void:
+	pass
 
-func wall_x(a: float, b: float, z: float, floor_y := 0.0, height := 3.0) -> void:
+func wall_x(a: float, b: float, z: float, floor_y := 0.0, height := BUNKER_WALL_H) -> void:
 	box(Vector3((a + b) * 0.5, floor_y + height * 0.5, z), Vector3(b - a, height, 0.21), material.concrete, self, true)
 	box(Vector3((a + b) * 0.5, floor_y + 0.15, z), Vector3(b - a, 0.13, 0.25), material.steel)
 
-func wall_z(a: float, b: float, x: float, floor_y := 0.0, height := 3.0) -> void:
+func wall_z(a: float, b: float, x: float, floor_y := 0.0, height := BUNKER_WALL_H) -> void:
 	box(Vector3(x, floor_y + height * 0.5, (a + b) * 0.5), Vector3(0.21, height, b - a), material.concrete, self, true)
 
 func _door(x: float, z: float, title: String) -> void:
 	for dx in [-0.84, 0.84]:
-		box(Vector3(x + dx, 1.22, z), Vector3(0.14, 2.44, 0.29), material.wood)
-	box(Vector3(x, 2.43, z), Vector3(1.82, 0.15, 0.29), material.wood)
-	_sign(title, Vector3(x, 2.64, z + 0.17), 0, 34)
+		box(Vector3(x + dx, 1.40, z), Vector3(0.14, 2.80, 0.29), material.wood)
+	box(Vector3(x, 2.79, z), Vector3(1.82, 0.15, 0.29), material.wood)
+	_sign(title, Vector3(x, 3.04, z + 0.17), 0, 34)
 
-func _lamp(at: Vector3, color: Color, range_m: float) -> void:
-	box(at + Vector3(0, 0.1, 0), Vector3(0.42, 0.12, 0.23), material.steel)
-	box(at, Vector3(0.27, 0.09, 0.13), material.amber)
-	light(at + Vector3(0, -0.14, 0), color, 1.75, range_m)
+func _spawn_lantern_mesh(at: Vector3, angle: float, scale_factor := 0.38, vis_end := 75.0, parent: Node3D = null) -> Node3D:
+	var fixture := WALL_LANTERN.instantiate() as Node3D
+	fixture.position = at
+	fixture.rotation.y = angle
+	fixture.scale = Vector3.ONE * scale_factor
+	MESH_OPT.simplify_scene_meshes(fixture, 4000)
+	for m in fixture.find_children("*", "MeshInstance3D", true, false):
+		var mi := m as MeshInstance3D
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visibility_range_end = vis_end
+	(self if parent == null else parent).add_child(fixture)
+	return fixture
+
+func _lamp(at: Vector3, color: Color, range_m: float, angle := -PI * 0.5, parent: Node3D = null) -> void:
+	_spawn_lantern_mesh(at, angle, 0.38, 75.0, parent)
+	var lamp := OmniLight3D.new()
+	lamp.position = at + Vector3(0, -0.14, 0)
+	lamp.light_color = color
+	lamp.light_energy = 1.75
+	lamp.omni_range = range_m
+	lamp.omni_attenuation = 1.3
+	(self if parent == null else parent).add_child(lamp)
 
 func _ceiling_light(at: Vector3, color: Color, range_m: float) -> void:
 	var fixture := VINTAGE_LIGHT.instantiate() as Node3D
 	fixture.position = at - Vector3(0, 0.23, 0)
 	fixture.scale = Vector3.ONE * 0.31
+	MESH_OPT.simplify_scene_meshes(fixture, 3000)
+	for m in fixture.find_children("*", "MeshInstance3D", true, false):
+		var mi := m as MeshInstance3D
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visibility_range_end = 38.0
 	add_child(fixture)
 	light(at - Vector3(0, 0.40, 0), color, 1.75, range_m)
 
 func _wall_lantern(at: Vector3, angle: float) -> void:
-	var fixture := WALL_LANTERN.instantiate() as Node3D
 	var outward := Vector3.RIGHT.rotated(Vector3.UP, angle)
-	fixture.position = at + outward * 0.22
-	fixture.rotation.y = angle
-	fixture.scale = Vector3.ONE * 0.38
-	add_child(fixture)
+	_spawn_lantern_mesh(at + outward * 0.22, angle, 0.38, 38.0)
 	light(at + outward * 0.42 + Vector3.DOWN * 0.07, Color("#ffb264"), 1.10, 4.8)
 
 func _amber_pendant(at: Vector3) -> void:
 	var fixture := AMBER_PENDANT.instantiate() as Node3D
 	fixture.position = at - Vector3(0, 0.30, 0)
 	fixture.scale = Vector3.ONE * 0.60
+	for m in fixture.find_children("*", "MeshInstance3D", true, false):
+		var mi := m as MeshInstance3D
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visibility_range_end = 38.0
 	add_child(fixture)
 	light(at - Vector3(0, 0.62, 0), Color("#ffa95d"), 1.80, 6.0)
 
 func _bunker() -> void:
 	box(Vector3(0, -0.16, -0.8), Vector3(28.2, 0.32, 11.8), material.floor, self, true)
-	box(Vector3(0, 3.12, -0.92), Vector3(28.2, 0.34, 11.55), material.concrete, self, true)
+	box(Vector3(0, 4.44, -0.92), Vector3(28.2, 0.34, 11.55), material.concrete, self, true)
 	wall_z(-6.7, 5.12, -14.1)
 	wall_z(-6.7, 5.12, 14.1)
 	wall_x(-14.1, -1.30, -6.65)
@@ -337,36 +392,37 @@ func _bunker() -> void:
 	for entry in doors:
 		var x: float = entry[0]
 		wall_x(left, x - 0.8, 0.92)
-		box(Vector3(x, 2.75, 0.92), Vector3(1.61, 0.49, 0.21), material.concrete, self, true)
+		box(Vector3(x, 3.60, 0.92), Vector3(1.61, 1.50, 0.21), material.concrete, self, true)
 		_door(x, 0.92, entry[1])
 		left = x + 0.8
 	wall_x(left, 14.1, 0.92)
 	for x in [-11.6, -7.7, -3.8, 0.0, 3.9, 7.8, 11.7]:
-		box(Vector3(x, 2.86, 2.98), Vector3(0.17, 0.16, 4.02), material.wood)
-		_ceiling_light(Vector3(x, 2.78, 2.7), Color("#ffbd76"), 6.1)
-	_wall_lantern(Vector3(-3.62, 2.10, 1.027), -PI * 0.5)
-	_wall_lantern(Vector3(3.84, 2.10, 1.027), -PI * 0.5)
+		box(Vector3(x, 4.18, 2.98), Vector3(0.17, 0.16, 4.02), material.wood)
+		_ceiling_light(Vector3(x, 4.10, 2.7), Color("#ffbd76"), 7.2)
+	_wall_lantern(Vector3(-3.62, 2.28, 1.027), -PI * 0.5)
+	_wall_lantern(Vector3(3.84, 2.28, 1.027), -PI * 0.5)
 	for z in [1.42, 4.53]:
 		for index in range(2):
-			var pipe := cylinder(Vector3(0, 2.81 + index * 0.105, z), 0.044, 27.9, material.rust)
+			var pipe := cylinder(Vector3(0, 4.12 + index * 0.105, z), 0.044, 27.9, material.rust)
 			pipe.rotation.z = PI * 0.5
-	_sign("UTILITY LEVEL", Vector3(0, 2.66, 4.89), PI, 38)
-	_sign("BLACKPINE RIDGE", Vector3(0, 2.47, -6.52), 0, 36)
+	_sign("UTILITY LEVEL", Vector3(0, 3.92, 4.89), PI, 38)
+	_sign("BLACKPINE RIDGE", Vector3(0, 3.92, -6.52), 0, 36)
 	_grow_room()
 	_coop()
 	_quarters()
 	_radio()
 	_utility()
-	_stairs(Vector3(0, 0, -6.68), Vector3(0, 2.50, -12.80), 2.6, 15)
-	_stairs(Vector3(0, 0, 5.02), Vector3(0, -1.65, 8.9), 2.6, 12)
+	_stairs(Vector3(0, 0, -6.68), Vector3(0, 2.50, -12.80), 2.6, 15, 3.72)
+	box(Vector3(0, 4.08, -6.65), Vector3(2.81, 0.56, 0.22), material.concrete, self, true)
+	_stairs(Vector3(0, 0, 5.02), Vector3(0, -1.65, 8.9), 2.6, 12, 4.16)
 
-func _stairs(from: Vector3, to: Vector3, width: float, steps: int) -> void:
+func _stairs(from: Vector3, to: Vector3, width: float, steps: int, headroom := 3.95) -> void:
 	var delta := to - from
 	var low_z := minf(from.z, to.z)
 	var high_z := maxf(from.z, to.z)
 	var lowest := minf(from.y, to.y)
 	for side in [-1, 1]:
-		wall_z(low_z, high_z, side * (width * 0.5 + 0.085), lowest - 0.15, absf(delta.y) + 2.5)
+		wall_z(low_z, high_z, side * (width * 0.5 + 0.085), lowest - 0.15, absf(delta.y) + headroom + 0.28)
 	for index in range(steps):
 		var point := from.lerp(to, (index + 0.5) / steps)
 		box(point - Vector3(0, 0.12, 0), Vector3(width, 0.22, absf(delta.z) / steps + 0.025), material.wood)
@@ -393,9 +449,9 @@ func _stairs(from: Vector3, to: Vector3, width: float, steps: int) -> void:
 	collider.shape = shape
 	add_child(body)
 	body.add_child(collider)
-	var roof := box(middle + Vector3(0, 2.63, 0), Vector3(width + 0.30, 0.22, delta.length() + 0.12), material.concrete)
+	var roof := box(middle + Vector3(0, headroom, 0), Vector3(width + 0.34, 0.24, delta.length() + 0.24), material.concrete, self, true)
 	roof.rotation.x = atan(-delta.y / delta.z)
-	_lamp(from.lerp(to, 0.45) + Vector3(0, 2.25, 0), Color("#ffb368"), 4.8)
+	_lamp(from.lerp(to, 0.45) + Vector3(0, headroom - 0.46, 0), Color("#ffb368"), 5.8)
 
 func _table(at: Vector3, width: float, depth: float, height := 0.82) -> void:
 	box(at + Vector3(0, height, 0), Vector3(width, 0.11, depth), material.wood, self, true)
@@ -416,12 +472,12 @@ func _shelf(at: Vector3, width: float, height: float) -> void:
 			box(at + Vector3(x, y + 0.14, 0), Vector3(width * (0.1 + (i % 2) * 0.035), 0.2 + (i % 3) * 0.045, 0.26), material.tan if (i + row) % 2 == 0 else material.rust)
 
 func _grow_room() -> void:
-	_ceiling_light(Vector3(-11.1, 2.95, -1.75), Color("#ffdabb"), 6)
+	_ceiling_light(Vector3(-11.1, 4.24, -1.75), Color("#ffdabb"), 7.2)
 	for x in [-13.17, -9.17]:
 		box(Vector3(x, 0.37, -3.6), Vector3(1.35, 0.72, 3.75), material.wood, self, true)
 		box(Vector3(x, 0.747, -3.6), Vector3(1.24, 0.06, 3.59), material.sand)
-		box(Vector3(x, 2.3, -3.6), Vector3(0.23, 0.10, 3.58), material.purple)
-		light(Vector3(x, 2.21, -4.0), Color("#e7aaff"), 0.83, 3.3)
+		box(Vector3(x, 2.45, -3.6), Vector3(0.23, 0.10, 3.58), material.purple)
+		light(Vector3(x, 2.36, -4.0), Color("#e7aaff"), 0.88, 3.6)
 		for row in range(2):
 			for i in range(8):
 				var at := Vector3(x - 0.28 + row * 0.54, 0.82, -5.12 + i * 0.44)
@@ -431,7 +487,7 @@ func _grow_room() -> void:
 	_shelf(Vector3(-11.2, 0, -6.31), 1.8, 1.7)
 
 func _coop() -> void:
-	_ceiling_light(Vector3(-5.7, 2.95, -2.8), Color("#ffbf74"), 6.2)
+	_ceiling_light(Vector3(-5.7, 4.24, -2.8), Color("#ffbf74"), 7.2)
 	box(Vector3(-5.5, 0.045, -4.8), Vector3(4.4, 0.09, 2.65), material.sand)
 	for x in [-7.5, -6.1, -4.9, -3.5]:
 		box(Vector3(x, 0.71, -4.2), Vector3(0.11, 1.41, 0.11), material.wood)
@@ -453,7 +509,7 @@ func _coop() -> void:
 	_shelf(Vector3(-5.4, 0, -6.28), 2.8, 1.45)
 
 func _quarters() -> void:
-	_amber_pendant(Vector3(5.85, 2.95, -2.52))
+	_amber_pendant(Vector3(5.85, 4.24, -2.52))
 	for x in [6.07, 7.20]:
 		box(Vector3(x, 0.24, -4.68), Vector3(0.11, 0.46, 2.5), material.wood)
 	box(Vector3(6.63, 0.47, -4.67), Vector3(1.28, 0.20, 2.5), material.wood, self, true)
@@ -464,14 +520,14 @@ func _quarters() -> void:
 	box(Vector3(4.85, 0.54, -5.34), Vector3(0.88, 0.81, 0.77), material.slate, self, true)
 	box(Vector3(4.85, 0.54, -4.945), Vector3(0.54, 0.40, 0.03), material.rust)
 	box(Vector3(4.85, 0.57, -4.923), Vector3(0.35, 0.24, 0.018), material.amber)
-	cylinder(Vector3(4.88, 1.86, -5.44), 0.12, 2.12, material.rust)
+	cylinder(Vector3(4.88, 2.56, -5.44), 0.12, 3.55, material.rust)
 	light(Vector3(4.85, 0.67, -4.65), Color("#ffa048"), 0.95, 3.25)
 	box(Vector3(5.57, 0.024, -2.7), Vector3(3.08, 0.04, 1.74), material.blanket)
 	for index in range(5):
 		box(Vector3(4.24 + index * 0.65, 0.047, -2.7), Vector3(0.035, 0.012, 1.64), material.tan)
 
 func _radio() -> void:
-	_amber_pendant(Vector3(10.9, 2.95, -2.47))
+	_amber_pendant(Vector3(10.9, 4.24, -2.47))
 	_table(Vector3(10.9, 0, -5.32), 3.83, 1.02)
 	for i in range(2):
 		var at := Vector3(10.1 + i * 1.4, 1.22, -5.54)
@@ -488,18 +544,18 @@ func _radio() -> void:
 func _utility() -> void:
 	var y := -1.65
 	box(Vector3(0, y - 0.17, 12.5), Vector3(28.2, 0.34, 7.2), material.floor, self, true)
-	box(Vector3(0, y + 3.0, 12.5), Vector3(28.2, 0.2, 7.2), material.concrete, self, true)
-	wall_x(-14.1, -1.3, 8.94, y)
-	wall_x(1.3, 14.1, 8.94, y)
-	wall_x(-14.1, 14.1, 16.07, y)
-	wall_z(8.94, 16.07, -14.1, y)
-	wall_z(8.94, 16.07, 14.1, y)
-	light(Vector3(4.2, y + 2.28, 12.7), Color("#ffcf9f"), 0.82, 5.4, true)
+	box(Vector3(0, y + UTILITY_WALL_H, 12.5), Vector3(28.2, 0.26, 7.2), material.concrete, self, true)
+	wall_x(-14.1, -1.3, 8.94, y, UTILITY_WALL_H)
+	wall_x(1.3, 14.1, 8.94, y, UTILITY_WALL_H)
+	wall_x(-14.1, 14.1, 16.07, y, UTILITY_WALL_H)
+	wall_z(8.94, 16.07, -14.1, y, UTILITY_WALL_H)
+	wall_z(8.94, 16.07, 14.1, y, UTILITY_WALL_H)
+	light(Vector3(4.2, y + 3.45, 12.7), Color("#ffcf9f"), 0.95, 6.4, false)
 	for x in [-11.7, -7.5, -3.4, 1.0, 5.3, 9.4, 12.6]:
-		_ceiling_light(Vector3(x, y + 2.90, 11.5), Color("#ffc279"), 6.35)
-	_wall_lantern(Vector3(4.4, y + 2.20, 15.963), PI * 0.5)
-	_sign("WATER CISTERN", Vector3(-8.7, y + 2.65, 15.90), PI, 40)
-	_sign("WORKSHOP  /  BATTERY BANK", Vector3(6.3, y + 2.65, 15.90), PI, 40)
+		_ceiling_light(Vector3(x, y + 4.12, 11.5), Color("#ffc279"), 7.4)
+	_wall_lantern(Vector3(4.4, y + 2.50, 15.963), PI * 0.5)
+	_sign("WATER CISTERN", Vector3(-8.7, y + 3.45, 15.90), PI, 40)
+	_sign("WORKSHOP  /  BATTERY BANK", Vector3(6.3, y + 3.45, 15.90), PI, 40)
 	for x in [-11.3, -8.7]:
 		cylinder(Vector3(x, y + 1.18, 14.30), 0.98, 2.30, material.blue)
 		round_piece(Vector3(x, y + 2.28, 14.3), Vector3(1.93, 0.34, 1.93), material.blue)
@@ -507,7 +563,7 @@ func _utility() -> void:
 			cylinder(Vector3(x, y + lift, 14.3), 1.003, 0.066, material.steel)
 		cylinder(Vector3(x + 0.39, y + 1.45, 13.25), 0.075, 1.73, material.rust)
 		box(Vector3(x, y + 1.15, 14.3), Vector3(1.8, 2.3, 1.62), material.blue, self, true).hide()
-	var main_pipe := cylinder(Vector3(-7.3, y + 2.51, 15.64), 0.084, 12.7, material.steel)
+	var main_pipe := cylinder(Vector3(-7.3, y + 3.72, 15.64), 0.084, 12.7, material.steel)
 	main_pipe.rotation.z = PI * 0.5
 	_table(Vector3(-8.6, y, 11.0), 1.15, 0.52, 0.72)
 	_table(Vector3(-3.25, y, 12.96), 1.12, 0.72, 0.76)
@@ -533,7 +589,7 @@ func _utility() -> void:
 		box(at, Vector3(0.39, 0.18, 0.23), material.rust if i % 2 == 0 else material.tan)
 		box(at + Vector3(0, 0.10, 0), Vector3(0.42, 0.027, 0.25), material.steel)
 	for x in [2.94, 6.66, 9.64]:
-		var duct := cylinder(Vector3(x, y + 2.56, 14.71), 0.048, 2.5, material.rust)
+		var duct := cylinder(Vector3(x, y + 3.80, 14.71), 0.048, 2.5, material.rust)
 		duct.rotation.x = PI * 0.5
 	box(Vector3(4.50, y + 1.035, 11.49), Vector3(1.09, 0.045, 0.47), material.wood)
 	_sign("SUPPLIES", Vector3(4.5, y + 0.80, 11.194), PI, 26)
@@ -573,44 +629,66 @@ func _surface() -> void:
 		ground.name = "ForestSoil"
 		add_child(ground)
 		ground.generate(zone, ground_material)
-	for expanded in [
-		Rect2(-126.0, -182.0, 252.0, 98.7),
-		Rect2(-126.0, -83.3, 66.5, 70.7), Rect2(59.5, -83.3, 66.5, 70.7),
-		Rect2(-126.0, -12.6, 66.5, 22.4), Rect2(59.5, -12.6, 66.5, 22.4),
-		Rect2(-126.0, 9.8, 252.0, 18.2),
+	for mid_zone in [
+		Rect2(-180.0, -240.0, 360.0, 156.7),
+		Rect2(-180.0, -83.3, 120.5, 93.1),
+		Rect2(59.5, -83.3, 120.5, 93.1),
+		Rect2(-180.0, 9.8, 166.0, 6.3),
+		Rect2(14.0, 9.8, 166.0, 6.3),
+		Rect2(-180.0, 16.1, 360.0, 23.9),
 	]:
-		var extra_ground := SOIL_TERRAIN.new()
-		extra_ground.name = "ForestSoil"
-		add_child(extra_ground)
-		extra_ground.generate(expanded, ground_material, true, 1.1)
-	# Non-colliding outer terrain skirt blends the expanded map into distant forest and fog.
+		var mid_ground := SOIL_TERRAIN.new()
+		mid_ground.name = "ForestSoil"
+		add_child(mid_ground)
+		mid_ground.generate(mid_zone, ground_material, true, 1.6)
+	for wide_zone in [
+		Rect2(-400.0, -580.0, 800.0, 340.0),
+		Rect2(-400.0, -240.0, 220.0, 280.0),
+		Rect2(180.0, -240.0, 220.0, 280.0),
+		Rect2(-400.0, 40.0, 800.0, 50.0),
+	]:
+		var wide_ground := SOIL_TERRAIN.new()
+		wide_ground.name = "ForestSoil"
+		add_child(wide_ground)
+		wide_ground.generate(wide_zone, ground_material, true, 4.0)
+	# Non-colliding outer terrain skirt blends the 10x expanded map into distant forest and fog.
 	for skirt in [
-		Rect2(-196.0, -246.0, 392.0, 64.0),
-		Rect2(-196.0, 28.0, 392.0, 64.0),
-		Rect2(-196.0, -182.0, 70.0, 210.0),
-		Rect2(126.0, -182.0, 70.0, 210.0)
+		Rect2(-520.0, -700.0, 1040.0, 120.0),
+		Rect2(-520.0, 90.0, 1040.0, 120.0),
+		Rect2(-520.0, -580.0, 120.0, 670.0),
+		Rect2(400.0, -580.0, 120.0, 670.0),
 	]:
 		var outer := SOIL_TERRAIN.new()
 		outer.name = "OuterForestSoil"
 		add_child(outer)
-		outer.generate(skirt, ground_material, false, 3.2)
-	box(Vector3(0, 3.30, 0.22), Vector3(27.7, 0.23, 10.2), material.sand)
-	box(Vector3(0, 4.66, -12.47), Vector3(2.79, 0.22, 0.67), material.wood)
-	_lamp(Vector3(0, 4.44, -12.86), Color("#ffac67"), 5.3)
-	_sign("SHELTER 07", Vector3(0, 4.57, -12.84), PI, 37)
+		outer.generate(skirt, ground_material, false, 8.0)
+	box(Vector3(0, 4.62, 0.22), Vector3(27.7, 0.24, 10.2), material.sand, self, true)
+	box(Vector3(0, 2.86, 12.55), Vector3(27.7, 0.22, 6.9), material.sand, self, true)
+	box(Vector3(0, 6.08, -12.47), Vector3(2.84, 0.22, 0.67), material.wood, self, true)
+	_lamp(Vector3(0, 5.74, -12.86), Color("#ffac67"), 6.2, PI * 0.5)
+	_sign("SHELTER 07", Vector3(0, 6.07, -12.84), PI, 37)
 	_build_forest()
 	_place_wreck(OVERGROWN_WRECK, Vector2(-11.9, -16.6), -0.68, Vector3(2.35, 1.40, 4.43))
 	_place_wreck(RUST_WRECK, Vector2(14.1, -14.75), 1.05, Vector3(1.62, 1.29, 4.24))
 	for x in [-13.25, -7.95]:
-		box(Vector3(x, 3.78, -23.0), Vector3(0.18, 2.56, 4.4), material.wood, self, true)
-	box(Vector3(-10.6, 3.78, -25.20), Vector3(5.4, 2.56, 0.2), material.wood, self, true)
-	for x in [-12.20, -9.00]:
-		box(Vector3(x, 3.78, -20.87), Vector3(2.12, 2.56, 0.22), material.wood, self, true)
+		box(Vector3(x, 4.40, -23.0), Vector3(0.18, 3.90, 4.4), material.wood, self, true)
+	box(Vector3(-10.6, 4.40, -25.20), Vector3(5.4, 3.90, 0.2), material.wood, self, true)
+	for x in [-12.37, -8.83]:
+		box(Vector3(x, 4.40, -20.87), Vector3(1.86, 3.90, 0.22), material.wood, self, true)
+	box(Vector3(-10.6, 5.90, -20.87), Vector3(1.70, 0.90, 0.22), material.wood, self, true)
 	for side in [-1, 1]:
-		var roof := box(Vector3(-10.6 + side * 1.47, 5.10, -22.98), Vector3(3.29, 0.16, 4.94), material.rust)
+		var roof := box(Vector3(-10.6 + side * 1.47, 6.88, -22.98), Vector3(3.29, 0.16, 4.94), material.rust, self, true)
 		roof.rotation.z = -side * 0.36
-	_lamp(Vector3(-10.6, 4.51, -20.66), Color("#ffc383"), 5.6)
-	_sign("PUMP SHED", Vector3(-10.60, 4.62, -20.59), 0, 30)
+	for gz in [-25.20, -20.87]:
+		var gable := MeshInstance3D.new()
+		var gable_prism := PrismMesh.new()
+		gable_prism.size = Vector3(5.30, 1.05, 0.20)
+		gable.mesh = gable_prism
+		gable.material_override = material.wood
+		gable.position = Vector3(-10.6, 6.875, gz)
+		add_child(gable)
+	_lamp(Vector3(-10.6, 5.65, -20.66), Color("#ffc383"), 6.2, -PI * 0.5)
+	_sign("PUMP SHED", Vector3(-10.60, 5.82, -20.59), 0, 30)
 	for x in [6.35, 9.75, 13.15]:
 		_solar_panel(Vector3(x, 3.15, -22.0))
 	light(Vector3(10.2, 3.8, -21.3), Color("#9bbcff"), 0.68, 5)
@@ -626,7 +704,8 @@ func beyond_perimeter(at: Vector3) -> bool:
 	return at.z < FENCE_LINE - 0.32 or absf(at.x) > FENCE_HALF_WIDTH + 0.36
 
 func near_gate(at: Vector3) -> bool:
-	return Vector2(at.x - gate_center.x, at.z - gate_center.z).length() < 5.4
+	var seg_x := clampf(at.x, -GATE_WIDTH * 0.55, GATE_WIDTH * 1.45 if gate_open else GATE_WIDTH * 0.55)
+	return Vector2(at.x - seg_x, at.z - gate_center.z).length() < 8.8
 
 func toggle_gate() -> bool:
 	if gate_open and _gate_obstructed():
@@ -642,6 +721,8 @@ func step_gate(delta: float) -> void:
 		gate_open = true
 		return
 	gate.position.x = move_toward(gate.position.x, goal, delta * 5.3)
+	if is_instance_valid(gate_bars):
+		gate_bars.position = gate.position
 
 func _gate_obstructed() -> bool:
 	var query := PhysicsShapeQueryParameters3D.new()
@@ -663,6 +744,7 @@ func _build_perimeter() -> void:
 	gate_center = Vector3(0, base + GATE_HEIGHT * 0.5 - 0.12, FENCE_LINE - 0.23)
 	gate = AnimatableBody3D.new()
 	gate.name = "PerimeterGate"
+	gate.sync_to_physics = false
 	gate.collision_layer = Layers.GATE
 	gate.position = gate_center
 	add_child(gate)
@@ -671,26 +753,34 @@ func _build_perimeter() -> void:
 	var collider := CollisionShape3D.new()
 	collider.shape = gate_shape
 	gate.add_child(collider)
-	# Open steel grid gate so the player can see and shoot through it while closed.
+	# Open steel grid gate so the player can see and shoot through hollow gaps while bars stop shots.
+	gate_bars = StaticBody3D.new()
+	gate_bars.name = "GateBarsBulletCollider"
+	gate_bars.position = gate.position
+	gate_bars.collision_layer = Layers.BARS
+	gate_bars.collision_mask = 0
+	gate_bars.add_to_group("steel_surface")
+	add_child(gate_bars)
 	for y in [-GATE_HEIGHT * 0.5 + 0.06, GATE_HEIGHT * 0.5 - 0.06]:
 		box(Vector3(0, y, 0), Vector3(GATE_WIDTH + 0.08, 0.11, 0.12), material.rust, gate)
+		_add_bar_box(gate_bars, Vector3(0, y, 0), Vector3(GATE_WIDTH + 0.08, 0.11, 0.12))
 	for x in [-half - 0.02, half + 0.02]:
 		box(Vector3(x, 0, 0), Vector3(0.11, GATE_HEIGHT, 0.12), material.rust, gate)
+		_add_bar_box(gate_bars, Vector3(x, 0, 0), Vector3(0.11, GATE_HEIGHT, 0.12))
 	var gate_grid := MeshInstance3D.new()
 	gate_grid.mesh = _grid_mesh(GATE_WIDTH - 0.10, GATE_HEIGHT - 0.14, 0.24, 0.022)
 	gate_grid.material_override = material.steel
+	gate_grid.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	gate.add_child(gate_grid)
-	var tag := Label3D.new()
-	tag.text = "BLACKPINE  /  PERIMETER"
-	tag.position = Vector3(0, GATE_HEIGHT * 0.5 - 0.24, 0.085)
-	tag.font_size = 28
-	tag.pixel_size = 0.0055
-	tag.modulate = Color("#e9bf83")
-	gate.add_child(tag)
+	var gate_trimesh := gate_grid.mesh.create_trimesh_shape()
+	gate_trimesh.backface_collision = true
+	var gate_grid_col := CollisionShape3D.new()
+	gate_grid_col.shape = gate_trimesh
+	gate_bars.add_child(gate_grid_col)
 	for x in [-half - 0.12, half + 0.12]:
 		var y := surface_height(x, FENCE_LINE)
 		light(Vector3(x, y + 2.02, FENCE_LINE + 0.35), Color("#ffb860"), 1.15, 5.1)
-		box(Vector3(x, y + 2.16, FENCE_LINE + 0.15), Vector3(0.16, 0.17, 0.16), material.amber)
+		_spawn_lantern_mesh(Vector3(x, y + 2.16, FENCE_LINE + 0.12), -PI * 0.5, 0.38, 75.0)
 
 func _fence_run(start: Vector2, finish: Vector2) -> void:
 	var count := int(ceil(start.distance_to(finish) / 2.65))
@@ -721,17 +811,44 @@ func _fence_run(start: Vector2, finish: Vector2) -> void:
 		var grid := MeshInstance3D.new()
 		grid.mesh = _grid_mesh(length - 0.08, 2.12, 0.24, 0.020)
 		grid.material_override = material.steel
+		grid.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		grid.position = mid + Vector3.UP * 1.12
 		grid.basis = frame
 		add_child(grid)
+		var fence_bars := StaticBody3D.new()
+		fence_bars.collision_layer = Layers.BARS
+		fence_bars.collision_mask = 0
+		fence_bars.position = grid.position
+		fence_bars.basis = frame
+		fence_bars.add_to_group("steel_surface")
+		add_child(fence_bars)
+		var fence_trimesh := grid.mesh.create_trimesh_shape()
+		fence_trimesh.backface_collision = true
+		var fence_grid_col := CollisionShape3D.new()
+		fence_grid_col.shape = fence_trimesh
+		fence_bars.add_child(fence_grid_col)
 		for y in [0.10, 1.12, 2.16]:
 			var rail := box(mid + frame.y * y, Vector3(length + 0.02, 0.075, 0.08), material.rust)
 			rail.basis = frame
+			_add_bar_box(fence_bars, Vector3(0.0, y - 1.12, 0.0), Vector3(length + 0.02, 0.075, 0.08))
 		box(from + Vector3.UP * 1.14, Vector3(0.16, 2.38, 0.16), material.rust)
+		_add_bar_box(fence_bars, Vector3(-length * 0.5, 0.02, 0.0), Vector3(0.16, 2.38, 0.16))
 		if index + 1 == count:
 			box(to + Vector3.UP * 1.14, Vector3(0.16, 2.38, 0.16), material.rust)
+			_add_bar_box(fence_bars, Vector3(length * 0.5, 0.02, 0.0), Vector3(0.16, 2.38, 0.16))
+
+func _add_bar_box(parent_body: CollisionObject3D, at: Vector3, sz: Vector3) -> void:
+	var col := CollisionShape3D.new()
+	var b := BoxShape3D.new()
+	b.size = sz
+	col.shape = b
+	col.position = at
+	parent_body.add_child(col)
 
 func _grid_mesh(width: float, height: float, cell := 0.24, bar := 0.020) -> ArrayMesh:
+	var key := "%d_%d_%d_%d" % [roundi(width * 10.0), roundi(height * 100.0), roundi(cell * 100.0), roundi(bar * 1000.0)]
+	if _grid_mesh_cache.has(key):
+		return _grid_mesh_cache[key]
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var cols := maxi(2, int(round(width / cell)))
@@ -743,7 +860,9 @@ func _grid_mesh(width: float, height: float, cell := 0.24, bar := 0.020) -> Arra
 		var y := -height * 0.5 + height * float(r) / float(rows)
 		_add_grid_bar(st, Vector3(0.0, y, 0.0), Vector3(width, bar, bar))
 	st.generate_normals()
-	return st.commit()
+	var m := st.commit()
+	_grid_mesh_cache[key] = m
+	return m
 
 func _add_grid_bar(st: SurfaceTool, center: Vector3, size: Vector3) -> void:
 	var h := size * 0.5
@@ -776,7 +895,11 @@ func _place_wreck(asset: PackedScene, at: Vector2, angle: float, bounds: Vector3
 	var wreck := StaticBody3D.new()
 	wreck.position = Vector3(at.x, surface_height(at.x, at.y) - 0.035, at.y)
 	wreck.rotation.y = angle
-	wreck.add_child(asset.instantiate())
+	var wreck_vis := asset.instantiate() as Node3D
+	MESH_OPT.simplify_scene_meshes(wreck_vis, 14000)
+	for m in wreck_vis.find_children("*", "MeshInstance3D", true, false):
+		(m as MeshInstance3D).visibility_range_end = 135.0
+	wreck.add_child(wreck_vis)
 	var collider := CollisionShape3D.new()
 	var hull := BoxShape3D.new()
 	hull.size = bounds
@@ -788,94 +911,184 @@ func _place_wreck(asset: PackedScene, at: Vector2, angle: float, bounds: Vector3
 func _build_forest() -> void:
 	trees.name = "BlackpineForest"
 	add_child(trees)
-	var cards := [
-		preload("res://art/forest/conifer-0.png"),
-		preload("res://art/forest/conifer-1.png"),
-		preload("res://art/forest/conifer-2.png")
-	]
-	for card in cards:
-		var leaf := StandardMaterial3D.new()
-		leaf.albedo_texture = card
-		leaf.albedo_color = Color("#95a89d")
-		leaf.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-		leaf.alpha_scissor_threshold = 0.48
-		leaf.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-		leaf.cull_mode = BaseMaterial3D.CULL_DISABLED
-		leaf.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
-		leaf.roughness = 0.98
-		foliage.append(leaf)
 	var random := RandomNumberGenerator.new()
-	random.seed = 411
+	random.randomize()
 	var spacing := FastNoiseLite.new()
-	spacing.seed = 411
-	spacing.frequency = 0.057
+	spacing.seed = random.randi()
+	spacing.frequency = 0.042
+
+	# Spatial hash O(1) spacing across the 10x expanded forest (-480..480 x -660..170).
+	const GRID_CELL := 8.5
+	var grid := {}
 	var accepted := PackedVector3Array()
 	var yard_trees := [
 		Vector2(-4.5, -22.0), Vector2(14.2, -13.4), Vector2(-15.5, -15.2),
 		Vector2(15.5, -20.1), Vector2(-7.6, -26.5), Vector2(5.2, -26.2)
 	]
 	for at: Vector2 in yard_trees:
+		var ck := Vector2i(floori(at.x / GRID_CELL), floori(at.y / GRID_CELL))
+		if not grid.has(ck):
+			grid[ck] = []
+		grid[ck].append(Vector3(at.x, at.y, 4.4))
 		accepted.append(Vector3(at.x, at.y, 4.4))
-	for sample in range(5200):
-		var at := Vector2(random.randf_range(-121.0, 121.0), random.randf_range(-175.0, 22.5))
+
+	for sample in range(16000):
+		var at := Vector2(random.randf_range(-475.0, 475.0), random.randf_range(-655.0, 165.0))
 		if absf(at.x) < 16.5 and at.y > -8.0 and at.y < 14.0:
 			continue
 		if absf(at.x) < 3.8 and at.y < -26.0 and at.y > -40.5:
 			continue
 		if absf(at.x) < FENCE_HALF_WIDTH + 1.1 and at.y > FENCE_LINE - 1.2 and at.y < 10.0:
 			continue
-		if SOIL_TERRAIN.road_distance(at) < 6.0:
-			continue
-		if at.distance_to(DISTANT_FIRE) < 5.0:
-			continue
-		if at.distance_to(DISTANT_FIRE + Vector2(-2.5, 6.5)) < 4.2:
-			continue
-		var near_edge := absf(at.x) > 88.0 or at.y < -140.0 or at.y > 12.0
-		var gap := lerpf(3.8 if near_edge else 4.6, 5.8 if near_edge else 7.2, smoothstep(-0.57, 0.53, spacing.get_noise_2dv(at)))
-		var fits := true
-		for tree in accepted:
-			var clearance := (gap + tree.z) * 0.5
-			if at.distance_squared_to(Vector2(tree.x, tree.y)) < clearance * clearance:
-				fits = false
-				break
-		if fits:
-			accepted.append(Vector3(at.x, at.y, gap))
-	for point in accepted:
-		var outside_yard := point.y < FENCE_LINE - 1.5 or absf(point.x) > FENCE_HALF_WIDTH + 1.5
-		if outside_yard and random.randf() < 0.42:
-			var var_idx := random.randi_range(0, TREE_VARIETIES.size() - 1)
-			_tree_variant(Vector3(point.x, 2.50, point.y), var_idx, random.randf_range(4.4, 7.2), random.randf() * TAU, true)
-		else:
-			var variant := random.randi_range(0, cards.size() - 1)
-			var ratio: float = float(cards[variant].get_width()) / cards[variant].get_height()
-			_tree(Vector3(point.x, 2.50, point.y), random.randf_range(3.3, 8.3), ratio, variant, random.randf() * TAU)
-	# Visual-only outer pine ring surrounds all four map edges so the terrain fades into deep forest.
-	var outer_trees := PackedVector2Array()
-	for sample in range(2400):
-		var at := Vector2(random.randf_range(-188.0, 188.0), random.randf_range(-232.0, 76.0))
-		if absf(at.x) < 123.0 and at.y > -178.0 and at.y < 25.0:
-			continue
-		if SOIL_TERRAIN.road_distance(at) < 5.8:
+		if SOIL_TERRAIN.road_distance(at) < 6.1:
 			continue
 		if at.distance_to(DISTANT_FIRE) < 5.2:
 			continue
-		var ok := true
-		for prev in outer_trees:
-			if at.distance_squared_to(prev) < 20.0:
-				ok = false
+		if at.distance_to(DISTANT_FIRE + Vector2(-2.5, 6.5)) < 4.2:
+			continue
+		var in_core := absf(at.x) < 135.0 and at.y > -200.0 and at.y < 30.0
+		var gap := lerpf(4.8 if in_core else 7.2, 7.2 if in_core else 11.2, smoothstep(-0.55, 0.55, spacing.get_noise_2dv(at)))
+		var ck := Vector2i(floori(at.x / GRID_CELL), floori(at.y / GRID_CELL))
+		var fits := true
+		for dx in [-2, -1, 0, 1, 2]:
+			if not fits:
 				break
-		if ok:
-			outer_trees.append(at)
-	for pt in outer_trees:
-		if random.randf() < 0.34:
-			var var_idx := random.randi_range(0, TREE_VARIETIES.size() - 1)
-			_tree_variant(Vector3(pt.x, 2.50, pt.y), var_idx, random.randf_range(4.8, 7.8), random.randf() * TAU, false)
-		else:
-			var variant := random.randi_range(0, cards.size() - 1)
-			var ratio: float = float(cards[variant].get_width()) / cards[variant].get_height()
-			_tree(Vector3(pt.x, 2.50, pt.y), random.randf_range(4.2, 9.4), ratio, variant, random.randf() * TAU, false)
-	for index in range(220):
-		var at := Vector3(random.randf_range(-108, 108), 2.51, random.randf_range(-166, 18))
+			for dz in [-2, -1, 0, 1, 2]:
+				var list = grid.get(ck + Vector2i(dx, dz))
+				if list == null:
+					continue
+				for tree: Vector3 in list:
+					var clearance := (gap + tree.z) * 0.5
+					if at.distance_squared_to(Vector2(tree.x, tree.y)) < clearance * clearance:
+						fits = false
+						break
+				if not fits:
+					break
+		if fits:
+			var entry := Vector3(at.x, at.y, gap)
+			if not grid.has(ck):
+				grid[ck] = []
+			grid[ck].append(entry)
+			accepted.append(entry)
+
+	# Build real 3D mesh prototypes (Poly Haven conifers + broadleaf accents + distant 3D conifer LOD).
+	var conifer_protos := _collect_real_tree_protos([REAL_PINE_GLTF, REAL_FIR_GLTF], 0)
+	var variety_protos := _collect_variety_tree_protos()
+	var distant_pine := _make_distant_3d_conifer_proto()
+	var trunk_body := StaticBody3D.new()
+	trunk_body.name = "ForestTrunks"
+	trunk_body.add_to_group("forest_trunk")
+	trees.add_child(trunk_body)
+	var small_trunk_body := StaticBody3D.new()
+	small_trunk_body.name = "SmallForestTrunks"
+	small_trunk_body.collision_layer = Layers.SMALL_TREE
+	small_trunk_body.collision_mask = 0
+	small_trunk_body.add_to_group("forest_trunk")
+	trees.add_child(small_trunk_body)
+
+	const CHUNK_SIZE := 56.0
+	const FAR_CHUNK_SIZE := 128.0
+	var conifer_batches := {}
+	var conifer_records := {}
+	var proxy_batches := {}
+	var proxy_records := {}
+	var variety_batches := {}
+	var variety_records := {}
+
+	for point in accepted:
+		var solid := absf(point.x) <= 398.0 and point.y >= -578.0 and point.y <= 88.0
+		var outside_yard := point.y < FENCE_LINE - 1.5 or absf(point.x) > FENCE_HALF_WIDTH + 1.5
+		var yaw := random.randf() * TAU
+		var lean := Basis(Vector3.RIGHT, random.randf_range(-0.055, 0.055)) * Basis(Vector3.FORWARD, random.randf_range(-0.055, 0.055))
+		var gy := surface_height(point.x, point.y) - 0.02
+		var ckey := Vector2i(floori(point.x / CHUNK_SIZE), floori(point.y / CHUNK_SIZE))
+		var fkey := Vector2i(floori(point.x / FAR_CHUNK_SIZE), floori(point.y / FAR_CHUNK_SIZE))
+		var use_variety := outside_yard and not variety_protos.is_empty() and random.randf() < 0.26
+		if use_variety:
+			var vi := random.randi_range(0, variety_protos.size() - 1)
+			var proto: Dictionary = variety_protos[vi]
+			var h := random.randf_range(4.2, 8.2)
+			var sf := h / maxf(float(proto.height), 1.0)
+			var s_xz := sf * random.randf_range(0.82, 1.22)
+			var s_y := sf * random.randf_range(0.88, 1.15)
+			var xform := Transform3D((Basis(Vector3.UP, yaw) * lean).scaled(Vector3(s_xz, s_y, s_xz)), Vector3(point.x, gy, point.y)) * (proto.offset as Transform3D)
+			if not variety_batches.has(fkey):
+				variety_batches[fkey] = []
+				variety_records[fkey] = []
+			while variety_batches[fkey].size() < variety_protos.size():
+				variety_batches[fkey].append([])
+				variety_records[fkey].append([])
+			variety_batches[fkey][vi].append(xform)
+			var small_rec = null
+			_variety_tree_count += 1
+			if solid:
+				var tr := float(proto.radius)
+				if h <= SMALL_TREE_MAX_HEIGHT:
+					var col := _add_trunk_collider(small_trunk_body, Vector3(point.x, gy, point.y), tr, h * 0.72)
+					small_rec = _register_small_tree(Vector3(point.x, gy, point.y), tr, col, xform, proto.mesh, proto.mat)
+				else:
+					_add_trunk_collider(trunk_body, Vector3(point.x, gy, point.y), tr, h * 0.72)
+				_tree_positions.append(Vector2(point.x, point.y))
+			variety_records[fkey][vi].append(small_rec)
+		elif not conifer_protos.is_empty():
+			var pi := random.randi_range(0, conifer_protos.size() - 1)
+			var proto: Dictionary = conifer_protos[pi]
+			var h := random.randf_range(3.6, 9.6)
+			var sf := h / maxf(float(proto.height), 0.5)
+			var s_xz := sf * random.randf_range(0.80, 1.24)
+			var s_y := sf * random.randf_range(0.88, 1.16)
+			var xform := Transform3D((Basis(Vector3.UP, yaw) * lean).scaled(Vector3(s_xz, s_y, s_xz)), Vector3(point.x, gy, point.y)) * (proto.offset as Transform3D)
+			if not conifer_batches.has(ckey):
+				conifer_batches[ckey] = []
+				conifer_records[ckey] = []
+			while conifer_batches[ckey].size() < conifer_protos.size():
+				conifer_batches[ckey].append([])
+				conifer_records[ckey].append([])
+			conifer_batches[ckey][pi].append(xform)
+			# Distant 3D conifer silhouette beyond 88m keeps horizon ridges forested.
+			if not proxy_batches.has(fkey):
+				proxy_batches[fkey] = []
+				proxy_records[fkey] = []
+			var proxy_sf := h / 7.5
+			var proxy_xf := Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(proxy_sf, proxy_sf, proxy_sf)), Vector3(point.x, gy, point.y))
+			proxy_batches[fkey].append(proxy_xf)
+			var small_rec = null
+			_real_tree_count += 1
+			if solid:
+				var tr := clampf(h * 0.036, 0.14, 0.34)
+				if h <= SMALL_TREE_MAX_HEIGHT:
+					var col := _add_trunk_collider(small_trunk_body, Vector3(point.x, gy, point.y), tr, h * 0.78)
+					small_rec = _register_small_tree(Vector3(point.x, gy, point.y), tr, col, xform, proto.mesh, null)
+				else:
+					_add_trunk_collider(trunk_body, Vector3(point.x, gy, point.y), tr, h * 0.78)
+				_tree_positions.append(Vector2(point.x, point.y))
+			conifer_records[ckey][pi].append(small_rec)
+			proxy_records[fkey].append(small_rec)
+
+	for ckey: Vector2i in conifer_batches:
+		var lists: Array = conifer_batches[ckey]
+		var rlists: Array = conifer_records[ckey]
+		for pi in range(lists.size()):
+			var xfs: Array = lists[pi]
+			if xfs.is_empty():
+				continue
+			_emit_multimesh_chunk(trees, "RealConifer_%d_%d_%d" % [ckey.x, ckey.y, pi], conifer_protos[pi].mesh, xfs, 0.0, 95.0, true, null, rlists[pi], false)
+	for ckey: Vector2i in proxy_batches:
+		var xfs: Array = proxy_batches[ckey]
+		if not xfs.is_empty():
+			_emit_multimesh_chunk(trees, "DistantConifer3D_%d_%d" % [ckey.x, ckey.y], distant_pine, xfs, 88.0, 460.0, false, null, proxy_records[ckey], true)
+	for ckey: Vector2i in variety_batches:
+		var lists: Array = variety_batches[ckey]
+		var rlists: Array = variety_records[ckey]
+		for vi in range(lists.size()):
+			var xfs: Array = lists[vi]
+			if xfs.is_empty():
+				continue
+			_emit_multimesh_chunk(trees, "VarietyTree3D_%d_%d_%d" % [ckey.x, ckey.y, vi], variety_protos[vi].mesh, xfs, 0.0, 190.0, false, variety_protos[vi].mat, rlists[vi], false)
+
+	# Ground boulders & real 3D shrubs / ferns scattered across the 10x territory.
+	for index in range(420):
+		var at := Vector3(random.randf_range(-380, 380), 2.51, random.randf_range(-560, 75))
 		if absf(at.x) < 15.5 and at.z > -13.0 and at.z < 11.0:
 			continue
 		if at.z > -24 and absf(at.x) < 3.2:
@@ -885,79 +1098,244 @@ func _build_forest() -> void:
 		if SOIL_TERRAIN.road_distance(Vector2(at.x, at.z)) < 4.5:
 			continue
 		at.y = surface_height(at.x, at.z) + 0.018
-		var rock := round_piece(at, Vector3(random.randf_range(0.15, 0.81), random.randf_range(0.10, 0.36), random.randf_range(0.21, 0.95)), material.slate)
+		var rock := round_piece(at, Vector3(random.randf_range(0.18, 0.95), random.randf_range(0.12, 0.42), random.randf_range(0.24, 1.05)), material.slate)
 		rock.rotation.y = random.randf() * TAU
-	for index in range(190):
-		var at := Vector3(random.randf_range(-108, 108), 2.47, random.randf_range(-164, 18))
-		if absf(at.x) < 15.5 and at.z > -13.0 and at.z < 11.0:
+		rock.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		rock.visibility_range_end = 65.0
+
+	var bush_protos := _collect_real_tree_protos([REAL_SHRUB_GLTF, REAL_FERN_GLTF, REAL_BERRY_BUSH_GLB], 4000)
+	var bush_batches := {}
+	for _b in range(950):
+		var at := Vector2(random.randf_range(-380, 380), random.randf_range(-560, 72))
+		if absf(at.x) < 16.5 and at.y > -28.0 and at.y < 12.0:
 			continue
-		if at.z > -27 and absf(at.x) < 14.5:
+		if at.x > 6.5 and at.x < 16.2 and at.y > -27.8 and at.y < -22.5:
 			continue
-		if at.x > 6.5 and at.x < 16.2 and at.z > -27.8 and at.z < -22.5:
+		if SOIL_TERRAIN.road_distance(at) < 4.4:
 			continue
-		if SOIL_TERRAIN.road_distance(Vector2(at.x, at.z)) < 4.3:
-			continue
-		at.y = surface_height(at.x, at.z) - 0.02
-		var brush := QuadMesh.new()
-		brush.size = Vector2(random.randf_range(0.60, 1.74), random.randf_range(0.36, 1.05))
-		for angle in [0.3, 1.88]:
-			var layer := MeshInstance3D.new()
-			layer.mesh = brush
-			layer.position = at + Vector3(0, brush.size.y * 0.5, 0)
-			layer.rotation.y = angle
-			layer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			layer.material_override = foliage[1]
-			trees.add_child(layer)
-	for obstacle in [Vector3(-17.0, 2.67, -25.6), Vector3(10.5, 2.64, -37.8), Vector3(-22.6, 2.63, -48.3), Vector3(-42.0, 2.6, -98.0), Vector3(38.0, 2.6, -112.0)]:
-		obstacle.y = surface_height(obstacle.x, obstacle.z) + 0.17
-		var deadfall := cylinder(obstacle, 0.22, 3.5, material.trunk, trees, 0.16)
-		deadfall.rotation_degrees = Vector3(8.0, random.randf_range(10, 176), 88.0)
-		var log_body := StaticBody3D.new()
-		var log_shape := CollisionShape3D.new()
-		var log_bounds := CylinderShape3D.new()
-		log_bounds.radius = 0.22
-		log_bounds.height = 3.47
-		log_shape.shape = log_bounds
-		deadfall.add_child(log_body)
-		log_body.add_child(log_shape)
-	for barrier in [Vector3(-124.2, 3.6, -77.0), Vector3(124.2, 3.6, -77.0)]:
-		box(barrier, Vector3(0.8, 7.0, 210.0), material.soil, self, true).hide()
-	box(Vector3(0, 3.6, -180.2), Vector3(250.0, 7.0, 0.8), material.soil, self, true).hide()
-	box(Vector3(0, 3.6, 26.2), Vector3(250.0, 7.0, 0.8), material.soil, self, true).hide()
+		if not bush_protos.is_empty():
+			_shrub_positions.append(at)
+			var bi := random.randi_range(0, bush_protos.size() - 1)
+			var bp: Dictionary = bush_protos[bi]
+			var target_h := random.randf_range(0.55, 1.35)
+			var sf := target_h / maxf(float(bp.height), 0.3)
+			var ckey := Vector2i(floori(at.x / CHUNK_SIZE), floori(at.y / CHUNK_SIZE))
+			var gy := surface_height(at.x, at.y) - 0.02
+			var xf := Transform3D(Basis(Vector3.UP, random.randf() * TAU).scaled(Vector3.ONE * sf), Vector3(at.x, gy, at.y)) * (bp.offset as Transform3D)
+			if not bush_batches.has(ckey):
+				bush_batches[ckey] = []
+			while bush_batches[ckey].size() < bush_protos.size():
+				bush_batches[ckey].append([])
+			bush_batches[ckey][bi].append(xf)
+	for ckey: Vector2i in bush_batches:
+		var lists: Array = bush_batches[ckey]
+		for bi in range(lists.size()):
+			var xfs: Array = lists[bi]
+			if not xfs.is_empty():
+				_emit_multimesh_chunk(trees, "RealShrub3D_%d_%d_%d" % [ckey.x, ckey.y, bi], bush_protos[bi].mesh, xfs, 0.0, 45.0, false, null)
+
+	# Real Poly Haven cracked mossy deadfall trunks with colliders.
+	var dead_a := load(REAL_DEAD_TRUNK_A) as PackedScene
+	var dead_b := load(REAL_DEAD_TRUNK_B) as PackedScene
+	var dead_spots := [
+		Vector3(-17.0, 0.0, -25.6), Vector3(10.5, 0.0, -37.8), Vector3(-22.6, 0.0, -48.3),
+		Vector3(-42.0, 0.0, -98.0), Vector3(38.0, 0.0, -112.0), Vector3(-118.0, 0.0, -188.0),
+		Vector3(145.0, 0.0, -210.0), Vector3(-185.0, 0.0, -368.0), Vector3(110.0, 0.0, -420.0),
+	]
+	for idx in range(dead_spots.size()):
+		var pt: Vector3 = dead_spots[idx]
+		pt.y = surface_height(pt.x, pt.z) + 0.14
+		var src := dead_a if idx % 2 == 0 else dead_b
+		if src != null:
+			var log_vis := src.instantiate() as Node3D
+			MESH_OPT.simplify_scene_meshes(log_vis, 12000)
+			for m in log_vis.find_children("*", "MeshInstance3D", true, false):
+				(m as MeshInstance3D).visibility_range_end = 90.0
+			log_vis.position = pt
+			log_vis.rotation.y = random.randf() * TAU
+			log_vis.scale = Vector3.ONE * (1.25 if idx % 2 == 0 else 1.05)
+			trees.add_child(log_vis)
+			var log_body := StaticBody3D.new()
+			var log_shape := CollisionShape3D.new()
+			var log_bounds := BoxShape3D.new()
+			log_bounds.size = Vector3(3.4, 0.45, 0.55)
+			log_shape.shape = log_bounds
+			log_vis.add_child(log_body)
+			log_body.add_child(log_shape)
+
+	# 10x territory outer invisible boundaries (-400..400 x -580..90).
+	for barrier in [Vector3(-397.5, 4.5, -245.0), Vector3(397.5, 4.5, -245.0)]:
+		box(barrier, Vector3(1.2, 10.0, 676.0), material.soil, self, true).hide()
+	box(Vector3(0, 4.5, -577.5), Vector3(802.0, 10.0, 1.2), material.soil, self, true).hide()
+	box(Vector3(0, 4.5, 87.5), Vector3(802.0, 10.0, 1.2), material.soil, self, true).hide()
 
 func surface_height(x: float, z: float) -> float:
 	return SOIL_TERRAIN.elevation(x, z)
 
-func _tree(at: Vector3, height: float, width_ratio: float, variant: int, rotation_angle: float, solid := true) -> void:
-	at.y = surface_height(at.x, at.z) - 0.015
-	var tree: Node3D = StaticBody3D.new() if solid else Node3D.new()
-	tree.name = "SolidPine" if solid else "OuterPine"
-	tree.position = at
-	tree.rotation.y = rotation_angle
-	if solid:
-		tree.add_to_group("forest_trunk")
-	trees.add_child(tree)
-	var trunk_radius := clampf(height * (0.033 if variant != 1 else 0.041), 0.13, 0.36)
-	if solid:
-		var bounds := CylinderShape3D.new()
-		bounds.radius = trunk_radius
-		bounds.height = height * 0.90
-		var contact := CollisionShape3D.new()
-		contact.position.y = bounds.height * 0.5
-		contact.shape = bounds
-		tree.add_child(contact)
-	var trunk_surface: Material = material.trunk
-	cylinder(Vector3(0, height * 0.267, 0), trunk_radius, height * 0.53, trunk_surface, tree, trunk_radius * 0.42)
-	var quad := QuadMesh.new()
-	quad.size = Vector2(height * width_ratio, height)
-	for angle in [0, 1.0472, 2.0944]:
-		var layer := MeshInstance3D.new()
-		layer.mesh = quad
-		layer.position.y = height * 0.5
-		layer.rotation.y = angle
-		layer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		layer.material_override = foliage[variant]
-		tree.add_child(layer)
+func _collect_real_tree_protos(paths: Array, target_tris := 0) -> Array[Dictionary]:
+	var protos: Array[Dictionary] = []
+	for p in paths:
+		var ps := load(p) as PackedScene
+		if ps == null:
+			continue
+		var root_node := ps.instantiate() as Node3D
+		for node in root_node.find_children("*", "MeshInstance3D", true, false):
+			var mi := node as MeshInstance3D
+			if mi.mesh == null:
+				continue
+			var aabb := mi.get_aabb()
+			var cx := aabb.position.x + aabb.size.x * 0.5
+			var cz := aabb.position.z + aabb.size.z * 0.5
+			var min_y := aabb.position.y
+			var opt_mesh: Mesh = MESH_OPT.simplify_mesh(mi.mesh, target_tris) if target_tris > 0 else mi.mesh
+			protos.append({
+				"mesh": opt_mesh,
+				"offset": Transform3D(Basis.IDENTITY, Vector3(-cx, -min_y, -cz)),
+				"height": maxf(0.25, aabb.size.y),
+			})
+		root_node.queue_free()
+	return protos
+
+func _collect_variety_tree_protos() -> Array[Dictionary]:
+	var protos: Array[Dictionary] = []
+	for entry in TREE_VARIETIES:
+		var ps := load(entry.scene) as PackedScene
+		if ps == null:
+			continue
+		var root_node := ps.instantiate() as Node3D
+		var mis := root_node.find_children("*", "MeshInstance3D", true, false)
+		if not mis.is_empty():
+			var mi := mis[0] as MeshInstance3D
+			if mi.mesh != null:
+				var aabb := mi.get_aabb()
+				var cx := aabb.position.x + aabb.size.x * 0.5
+				var cz := aabb.position.z + aabb.size.z * 0.5
+				var tint: Color = entry.tint
+				var tinted_mesh := mi.mesh.duplicate() as Mesh
+				for s in range(tinted_mesh.get_surface_count()):
+					var src_mat := tinted_mesh.surface_get_material(s) as StandardMaterial3D
+					if src_mat == null:
+						continue
+					var dup := src_mat.duplicate() as StandardMaterial3D
+					dup.albedo_color = dup.albedo_color * tint
+					dup.roughness = maxf(0.92, dup.roughness)
+					tinted_mesh.surface_set_material(s, dup)
+				protos.append({
+					"mesh": tinted_mesh,
+					"offset": Transform3D(Basis.IDENTITY, Vector3(-cx, -aabb.position.y, -cz)),
+					"height": float(entry.base_h),
+					"radius": float(entry.radius),
+					"mat": null,
+				})
+		root_node.queue_free()
+	return protos
+
+func _make_distant_3d_conifer_proto() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Bark trunk cylinder (7 segments)
+	var trunk_segs := 7
+	var th := 4.8
+	var r0 := 0.22
+	var r1 := 0.08
+	for i in range(trunk_segs):
+		var a0 := TAU * float(i) / float(trunk_segs)
+		var a1 := TAU * float(i + 1) / float(trunk_segs)
+		var p0 := Vector3(cos(a0) * r0, 0.0, sin(a0) * r0)
+		var p1 := Vector3(cos(a1) * r0, 0.0, sin(a1) * r0)
+		var p2 := Vector3(cos(a1) * r1, th, sin(a1) * r1)
+		var p3 := Vector3(cos(a0) * r1, th, sin(a0) * r1)
+		st.set_color(Color("#3a2f27"))
+		st.add_vertex(p0)
+		st.add_vertex(p1)
+		st.add_vertex(p2)
+		st.add_vertex(p0)
+		st.add_vertex(p2)
+		st.add_vertex(p3)
+	# 6 irregular star-branched evergreen tiers so distant conifers look jagged & organic, never plain cones.
+	var tier_segs := 14
+	for tier in range(6):
+		var base_y := 1.15 + float(tier) * 0.92
+		var apex_y := base_y + lerpf(2.15, 1.55, float(tier) / 5.0)
+		var rad := lerpf(2.05, 0.72, float(tier) / 5.0)
+		var apex := Vector3(0.0, apex_y, 0.0)
+		for i in range(tier_segs):
+			var a0 := TAU * float(i) / float(tier_segs) + float(tier) * 0.37
+			var a1 := TAU * float(i + 1) / float(tier_segs) + float(tier) * 0.37
+			var j0 := 0.56 if i % 2 == 0 else (1.05 + 0.16 * sin(float(i) * 3.1 + float(tier)))
+			var j1 := 0.56 if (i + 1) % 2 == 0 else (1.05 + 0.16 * sin(float(i + 1) * 3.1 + float(tier)))
+			var drop0 := -0.22 if i % 2 == 1 else 0.14
+			var drop1 := -0.22 if (i + 1) % 2 == 1 else 0.14
+			var v0 := Vector3(cos(a0) * rad * j0, base_y + drop0, sin(a0) * rad * j0)
+			var v1 := Vector3(cos(a1) * rad * j1, base_y + drop1, sin(a1) * rad * j1)
+			st.set_color(Color("#2a3b2b") if i % 2 == 0 else Color("#1e2c21"))
+			st.add_vertex(v0)
+			st.add_vertex(v1)
+			st.add_vertex(apex)
+	st.generate_normals()
+	var mesh := st.commit()
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.roughness = 0.94
+	mesh.surface_set_material(0, mat)
+	return mesh
+
+func _add_trunk_collider(parent_body: StaticBody3D, pos: Vector3, radius: float, height: float) -> CollisionShape3D:
+	var shape := CylinderShape3D.new()
+	shape.radius = radius
+	shape.height = height
+	var col := CollisionShape3D.new()
+	col.position = Vector3(pos.x, pos.y + height * 0.5, pos.z)
+	col.shape = shape
+	parent_body.add_child(col)
+	return col
+
+func _register_small_tree(pos: Vector3, radius: float, col: CollisionShape3D, orig_xform: Transform3D, mesh: Mesh, override_mat: Material) -> Dictionary:
+	var rec := {
+		"pos": pos,
+		"radius": radius,
+		"col": col,
+		"orig_xform": orig_xform,
+		"mesh": mesh,
+		"override_mat": override_mat,
+		"mmi": null,
+		"idx": -1,
+		"proxy_mmi": null,
+		"proxy_idx": -1,
+		"fallen": false,
+	}
+	var ck := Vector2i(floori(pos.x / SMALL_TREE_CELL), floori(pos.z / SMALL_TREE_CELL))
+	if not _small_tree_grid.has(ck):
+		_small_tree_grid[ck] = []
+	_small_tree_grid[ck].append(rec)
+	return rec
+
+func _emit_multimesh_chunk(parent: Node3D, node_name: String, mesh: Mesh, xforms: Array, vis_begin: float, vis_end: float, shadows: bool, override_mat: Material, records: Array = [], is_proxy := false) -> void:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mm.instance_count = xforms.size()
+	for i in range(xforms.size()):
+		mm.set_instance_transform(i, xforms[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = node_name
+	mmi.multimesh = mm
+	mmi.visibility_range_begin = vis_begin
+	mmi.visibility_range_end = vis_end
+	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if override_mat != null:
+		mmi.material_override = override_mat
+	parent.add_child(mmi)
+	for i in range(records.size()):
+		var rec = records[i]
+		if rec != null:
+			if is_proxy:
+				rec["proxy_mmi"] = mmi
+				rec["proxy_idx"] = i
+			else:
+				rec["mmi"] = mmi
+				rec["idx"] = i
 
 func _solar_panel(at: Vector3) -> void:
 	for dx in [-1.15, 1.15]:
@@ -976,7 +1354,7 @@ func _solar_panel(at: Vector3) -> void:
 # --- World overrides ---------------------------------------------------------
 
 func is_outdoors(at: Vector3) -> bool:
-	return at.y > 1.35 and (at.z < -12.55 or absf(at.x) > 14.2)
+	return at.y > 1.35 and (at.z < -12.55 or absf(at.x) > 14.2 or at.z > 16.15)
 
 func is_exposed(at: Vector3) -> bool:
 	return is_outdoors(at) and beyond_perimeter(at)
@@ -990,9 +1368,9 @@ func distant_spawn_candidate(player_pos: Vector3) -> Vector3:
 	var z := randf_range(-74.0, -54.0)
 	if player_pos.z < -42.0 or absf(player_pos.x) > 22.0:
 		var angle := randf() * TAU
-		var dist := randf_range(34.0, 60.0)
-		x = clampf(player_pos.x + cos(angle) * dist, -112.0, 112.0)
-		z = clampf(player_pos.z + sin(angle) * dist, -168.0, 16.0)
+		var dist := randf_range(34.0, 62.0)
+		x = clampf(player_pos.x + cos(angle) * dist, -380.0, 380.0)
+		z = clampf(player_pos.z + sin(angle) * dist, -560.0, 72.0)
 		if absf(x) < FENCE_HALF_WIDTH + 2.0 and z > FENCE_LINE - 2.0:
 			z = FENCE_LINE - randf_range(16.0, 32.0)
 	return Vector3(x, surface_height(x, z), z)
@@ -1008,10 +1386,98 @@ func is_gate_open() -> bool:
 
 func step(delta: float) -> void:
 	step_gate(delta)
+	_update_falling_trees(delta)
 	_update_weather(delta)
 	_update_distant_fire(delta)
 	_update_electric_fx(delta)
 	_update_wildlife(delta)
+	_update_clues_and_rescues(delta)
+
+func knock_down_small_trees(vehicle_xform: Transform3D, half_extents: Vector2, move_dir: Vector3) -> int:
+	if _small_tree_grid.is_empty():
+		return 0
+	var pos := vehicle_xform.origin
+	var inv := vehicle_xform.affine_inverse()
+	var cx := floori(pos.x / SMALL_TREE_CELL)
+	var cz := floori(pos.z / SMALL_TREE_CELL)
+	var flat_dir := Vector3(move_dir.x, 0.0, move_dir.z)
+	if flat_dir.length_squared() < 0.001:
+		flat_dir = -vehicle_xform.basis.z
+		flat_dir.y = 0.0
+	flat_dir = flat_dir.normalized()
+	var fall_axis := Vector3.UP.cross(flat_dir)
+	if fall_axis.length_squared() < 0.001:
+		fall_axis = Vector3.RIGHT
+	fall_axis = fall_axis.normalized()
+
+	var hits := 0
+	for dx in [-1, 0, 1]:
+		for dz in [-1, 0, 1]:
+			var list = _small_tree_grid.get(Vector2i(cx + dx, cz + dz))
+			if list == null:
+				continue
+			for rec: Dictionary in list:
+				if rec.fallen:
+					continue
+				var tpos: Vector3 = rec.pos
+				if absf(tpos.y - pos.y) > 2.4:
+					continue
+				var local: Vector3 = inv * tpos
+				var pad: float = float(rec.radius) + 0.12
+				if absf(local.x) <= half_extents.x + pad and absf(local.z) <= half_extents.y + pad:
+					rec.fallen = true
+					hits += 1
+					var col: CollisionShape3D = rec.col
+					if is_instance_valid(col):
+						col.set_deferred("disabled", true)
+					var mmi: MultiMeshInstance3D = rec.mmi
+					var idx: int = int(rec.idx)
+					if is_instance_valid(mmi) and idx >= 0:
+						mmi.multimesh.set_instance_transform(idx, Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), tpos))
+					var pmmi: MultiMeshInstance3D = rec.proxy_mmi
+					var pidx: int = int(rec.proxy_idx)
+					if is_instance_valid(pmmi) and pidx >= 0:
+						pmmi.multimesh.set_instance_transform(pidx, Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), tpos))
+					_spawn_falling_tree(rec, fall_axis)
+	return hits
+
+func _spawn_falling_tree(rec: Dictionary, fall_axis: Vector3) -> void:
+	var mesh: Mesh = rec.mesh
+	if mesh == null:
+		return
+	var base_pos: Vector3 = rec.pos
+	var orig_xform: Transform3D = rec.orig_xform
+	var pivot := Node3D.new()
+	pivot.position = base_pos
+	trees.add_child(pivot)
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.transform = Transform3D(orig_xform.basis, orig_xform.origin - base_pos)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visibility_range_end = 90.0
+	if rec.override_mat != null:
+		mi.material_override = rec.override_mat
+	pivot.add_child(mi)
+	_falling_trees.append({
+		"pivot": pivot,
+		"axis": fall_axis,
+		"angle": 0.0,
+		"ang_vel": 2.4,
+		"target": 1.48,
+	})
+
+func _update_falling_trees(delta: float) -> void:
+	for i in range(_falling_trees.size() - 1, -1, -1):
+		var entry: Dictionary = _falling_trees[i]
+		var pivot: Node3D = entry.pivot
+		if not is_instance_valid(pivot):
+			_falling_trees.remove_at(i)
+			continue
+		entry.ang_vel += 9.5 * delta
+		entry.angle = minf(float(entry.target), float(entry.angle) + float(entry.ang_vel) * delta)
+		pivot.basis = Basis(entry.axis as Vector3, float(entry.angle))
+		if float(entry.angle) >= float(entry.target):
+			_falling_trees.remove_at(i)
 
 func alert_wildlife(source: Vector3, radius := 36.0) -> void:
 	for a in _wildlife:
@@ -1026,6 +1492,15 @@ func get_minimap_data() -> Dictionary:
 	for a in _wildlife:
 		if is_instance_valid(a) and not a.get("dead"):
 			live_animals.append(Vector2(a.global_position.x, a.global_position.z))
+	var rescue_pts: Array[Dictionary] = []
+	for r in _rescue_animals:
+		if is_instance_valid(r):
+			rescue_pts.append({"pos": Vector2(r.global_position.x, r.global_position.z), "rescued": r.rescued, "name": r.display_name})
+	var clue_pts: Array[Dictionary] = []
+	for cid in _clue_nodes:
+		var cn: Node3D = _clue_nodes[cid]
+		if is_instance_valid(cn):
+			clue_pts.append({"id": cid, "pos": Vector2(cn.global_position.x, cn.global_position.z)})
 	return {
 		"paved_roads": SOIL_TERRAIN.PAVED_ROADS,
 		"soil_roads": SOIL_TERRAIN.SOIL_ROADS,
@@ -1040,6 +1515,8 @@ func get_minimap_data() -> Dictionary:
 		"caches": _cache_displays,
 		"collected": _cache_collected,
 		"wildlife": live_animals,
+		"rescues": rescue_pts,
+		"clues": clue_pts,
 	}
 
 func handle_action(_session, player_position: Vector3) -> String:
@@ -1056,63 +1533,17 @@ func action_prompt(player_position: Vector3) -> String:
 
 func on_watchtower(at: Vector3) -> bool:
 	var half := WATCHTOWER_SIZE * 0.5 + 0.25
-	return absf(at.x - WATCHTOWER.x) <= half and absf(at.z - WATCHTOWER.y) <= half and at.y >= tower_deck_y - 0.35
+	return absf(at.x - WATCHTOWER.x) <= half and absf(at.z - WATCHTOWER.y) <= half and at.y >= tower_level1_y - 0.35
 
-func _build_watchtower() -> void:
-	var base_y := surface_height(WATCHTOWER.x, WATCHTOWER.y)
-	var half := WATCHTOWER_SIZE * 0.5
-	tower_deck_y = base_y + WATCHTOWER_HEIGHT
-	var tower := Node3D.new()
-	tower.name = "Watchtower"
-	add_child(tower)
-	# Four corner support legs extending slightly into soil and up into corner parapet posts.
-	for sx: int in [-1, 1]:
-		for sz: int in [-1, 1]:
-			var px: float = WATCHTOWER.x + sx * (half - 0.14)
-			var pz: float = WATCHTOWER.y + sz * (half - 0.14)
-			var ground_y := surface_height(px, pz)
-			var post_bottom := ground_y - 0.25
-			var post_top := tower_deck_y + (2.05 if sx == 1 and sz == 1 else 0.92)
-			var post_h := post_top - post_bottom
-			box(Vector3(px, post_bottom + post_h * 0.5, pz), Vector3(0.22, post_h, 0.22), material.wood, tower, true)
-			# Steel foot base plate
-			box(Vector3(px, ground_y + 0.04, pz), Vector3(0.32, 0.08, 0.32), material.rust, tower)
-	# Cross-bracing beams between tower legs for stability look.
-	for face_z in [WATCHTOWER.y - half + 0.14, WATCHTOWER.y + half - 0.14]:
-		box(Vector3(WATCHTOWER.x, base_y + WATCHTOWER_HEIGHT * 0.45, face_z), Vector3(WATCHTOWER_SIZE - 0.28, 0.14, 0.12), material.wood, tower)
-	for face_x in [WATCHTOWER.x - half + 0.14, WATCHTOWER.x + half - 0.14]:
-		box(Vector3(face_x, base_y + WATCHTOWER_HEIGHT * 0.45, WATCHTOWER.y), Vector3(0.12, 0.14, WATCHTOWER_SIZE - 0.28), material.wood, tower)
-	# Elevated wooden platform deck (walkable SOLID floor, open sky overhead so camera & sniper clear cleanly).
-	box(Vector3(WATCHTOWER.x, tower_deck_y - 0.10, WATCHTOWER.y), Vector3(WATCHTOWER_SIZE, 0.20, WATCHTOWER_SIZE), material.wood, tower, true)
-	# Waist-high defensive parapet cover on North, East, South, and partial West (leaving stair opening on West).
-	box(Vector3(WATCHTOWER.x, tower_deck_y + 0.37, WATCHTOWER.y - half + 0.09), Vector3(WATCHTOWER_SIZE, 0.74, 0.14), material.wood, tower, true)
-	box(Vector3(WATCHTOWER.x + half - 0.09, tower_deck_y + 0.37, WATCHTOWER.y), Vector3(0.14, 0.74, WATCHTOWER_SIZE), material.wood, tower, true)
-	box(Vector3(WATCHTOWER.x, tower_deck_y + 0.37, WATCHTOWER.y + half - 0.09), Vector3(WATCHTOWER_SIZE, 0.74, 0.14), material.wood, tower, true)
-	# Partial West parapet leaving a wide stair entrance on the northern side.
-	box(Vector3(WATCHTOWER.x - half + 0.09, tower_deck_y + 0.37, WATCHTOWER.y + half * 0.60), Vector3(0.14, 0.74, WATCHTOWER_SIZE * 0.38), material.wood, tower, true)
-	# Top steel trim rails along parapets.
-	box(Vector3(WATCHTOWER.x, tower_deck_y + 0.78, WATCHTOWER.y - half + 0.09), Vector3(WATCHTOWER_SIZE + 0.04, 0.06, 0.18), material.rust, tower)
-	box(Vector3(WATCHTOWER.x + half - 0.09, tower_deck_y + 0.78, WATCHTOWER.y), Vector3(0.18, 0.06, WATCHTOWER_SIZE + 0.04), material.rust, tower)
-	box(Vector3(WATCHTOWER.x, tower_deck_y + 0.78, WATCHTOWER.y + half - 0.09), Vector3(WATCHTOWER_SIZE + 0.04, 0.06, 0.18), material.rust, tower)
-	# Subtle corner lamp & plaque on south-east post (behind player when facing north woods).
-	var lamp_pos := Vector3(WATCHTOWER.x + half - 0.24, tower_deck_y + 1.92, WATCHTOWER.y + half - 0.24)
-	_lamp(lamp_pos, Color("#ffb868"), 4.8)
-	_sign("WATCHTOWER", Vector3(WATCHTOWER.x - half - 0.02, tower_deck_y + 0.55, WATCHTOWER.y + half * 0.60), -PI * 0.5, 28)
-
-	# Access stairs climbing up from the yard (West -> East) onto the north-west deck opening.
-	var stair_z := WATCHTOWER.y - 0.65
-	var stair_start := Vector3(WATCHTOWER.x - half - 4.8, surface_height(WATCHTOWER.x - half - 4.8, stair_z), stair_z)
-	var stair_top := Vector3(WATCHTOWER.x - half - 0.16, tower_deck_y + 0.01, stair_z)
-	var stair_bridge := Vector3(WATCHTOWER.x - half + 0.30, tower_deck_y + 0.01, stair_z)
-	var stair_w := 1.35
-	var steps := 16
+func _watchtower_stair_run(tower: Node3D, stair_start: Vector3, stair_top: Vector3, stair_bridge: Vector3, stair_w: float, steps: int, with_posts: bool) -> void:
 	var stair_delta := stair_top - stair_start
+	var step_w := absf(stair_delta.x) / float(steps) + 0.04
 	for i in range(steps):
-		var p := stair_start.lerp(stair_top, (i + 0.5) / steps)
-		box(p - Vector3(0, 0.09, 0), Vector3(stair_delta.x / steps + 0.04, 0.18, stair_w), material.wood, tower)
+		var p := stair_start.lerp(stair_top, (i + 0.5) / float(steps))
+		box(p - Vector3(0, 0.09, 0), Vector3(step_w, 0.18, stair_w), material.wood, tower)
 		box(p - Vector3(0, 0.008, 0), Vector3(0.05, 0.024, stair_w), material.steel, tower)
-	box(Vector3(WATCHTOWER.x - half - 0.05, tower_deck_y - 0.09, stair_z), Vector3(0.35, 0.18, stair_w), material.wood, tower)
-	# Smooth invisible ramp collider reaching deck height ahead of the slab lip + top bridge onto deck.
+	var dir_x := signf(stair_delta.x)
+	box(Vector3(stair_top.x + dir_x * 0.11, stair_top.y - 0.10, stair_top.z), Vector3(0.35, 0.18, stair_w), material.wood, tower)
 	var half_z := Vector3(0, 0, stair_w * 0.5)
 	var faces := PackedVector3Array([
 		stair_start - half_z, stair_top - half_z, stair_top + half_z,
@@ -1129,24 +1560,105 @@ func _build_watchtower() -> void:
 	ramp_col.shape = ramp_shape
 	ramp_body.add_child(ramp_col)
 	tower.add_child(ramp_body)
-	# Mid-stair support posts & handrails.
-	for frac: float in [0.33, 0.67]:
-		var sp := stair_start.lerp(stair_top, frac)
-		var sg := surface_height(sp.x, sp.z)
-		for sz: int in [-1, 1]:
-			var ph := (sp.y + 0.72) - (sg - 0.1)
-			box(Vector3(sp.x, sg - 0.1 + ph * 0.5, sp.z + sz * (stair_w * 0.5 + 0.05)), Vector3(0.11, ph, 0.11), material.wood, tower, true)
+	if with_posts:
+		for frac: float in [0.33, 0.67]:
+			var sp := stair_start.lerp(stair_top, frac)
+			var sg := surface_height(sp.x, sp.z)
+			for sz: int in [-1, 1]:
+				var ph := (sp.y + 0.72) - (sg - 0.1)
+				box(Vector3(sp.x, sg - 0.1 + ph * 0.5, sp.z + sz * (stair_w * 0.5 + 0.05)), Vector3(0.11, ph, 0.11), material.wood, tower, true)
 	var rail_mid := (stair_start + stair_top) * 0.5 + Vector3(0, 0.68, 0)
 	var rail_len := stair_delta.length()
 	var rail_angle := atan2(stair_delta.y, stair_delta.x)
 	for sz: int in [-1, 1]:
 		var rail := box(rail_mid + Vector3(0, 0, sz * (stair_w * 0.5 + 0.05)), Vector3(rail_len, 0.07, 0.07), material.rust, tower)
 		rail.rotation.z = rail_angle
-	# Watchtower sniper ammo crate tucked in the south-east deck corner.
+
+func _watchtower_deck_parapets(tower: Node3D, deck_y: float, half: float, open_west_full := false) -> void:
+	# Elevated wooden platform deck.
+	box(Vector3(WATCHTOWER.x, deck_y - 0.10, WATCHTOWER.y), Vector3(WATCHTOWER_SIZE, 0.20, WATCHTOWER_SIZE), material.wood, tower, true)
+	# Defensive parapet cover on North, East, South.
+	box(Vector3(WATCHTOWER.x, deck_y + 0.37, WATCHTOWER.y - half + 0.09), Vector3(WATCHTOWER_SIZE, 0.74, 0.14), material.wood, tower, true)
+	box(Vector3(WATCHTOWER.x + half - 0.09, deck_y + 0.37, WATCHTOWER.y), Vector3(0.14, 0.74, WATCHTOWER_SIZE), material.wood, tower, true)
+	box(Vector3(WATCHTOWER.x, deck_y + 0.37, WATCHTOWER.y + half - 0.09), Vector3(WATCHTOWER_SIZE, 0.74, 0.14), material.wood, tower, true)
+	if not open_west_full:
+		box(Vector3(WATCHTOWER.x - half + 0.09, deck_y + 0.37, WATCHTOWER.y + half * 0.60), Vector3(0.14, 0.74, WATCHTOWER_SIZE * 0.38), material.wood, tower, true)
+	# Top steel trim rails along parapets.
+	box(Vector3(WATCHTOWER.x, deck_y + 0.78, WATCHTOWER.y - half + 0.09), Vector3(WATCHTOWER_SIZE + 0.04, 0.06, 0.18), material.rust, tower)
+	box(Vector3(WATCHTOWER.x + half - 0.09, deck_y + 0.78, WATCHTOWER.y), Vector3(0.18, 0.06, WATCHTOWER_SIZE + 0.04), material.rust, tower)
+	box(Vector3(WATCHTOWER.x, deck_y + 0.78, WATCHTOWER.y + half - 0.09), Vector3(WATCHTOWER_SIZE + 0.04, 0.06, 0.18), material.rust, tower)
+
+func _build_watchtower() -> void:
+	var base_y := surface_height(WATCHTOWER.x, WATCHTOWER.y)
+	var half := WATCHTOWER_SIZE * 0.5
+	const UPPER_RISE := 2.40
+	tower_level1_y = base_y + WATCHTOWER_HEIGHT
+	tower_deck_y = tower_level1_y + UPPER_RISE
+	var mid_y := tower_level1_y + UPPER_RISE * 0.5
+	var tower := Node3D.new()
+	tower.name = "Watchtower"
+	add_child(tower)
+	# Four corner support legs extending from ground up to Level 2 parapets.
+	for sx: int in [-1, 1]:
+		for sz: int in [-1, 1]:
+			var px: float = WATCHTOWER.x + sx * (half - 0.14)
+			var pz: float = WATCHTOWER.y + sz * (half - 0.14)
+			var ground_y := surface_height(px, pz)
+			var post_bottom := ground_y - 0.25
+			var post_top := tower_deck_y + (2.05 if sx == 1 and sz == 1 else 0.92)
+			var post_h := post_top - post_bottom
+			box(Vector3(px, post_bottom + post_h * 0.5, pz), Vector3(0.22, post_h, 0.22), material.wood, tower, true)
+			box(Vector3(px, ground_y + 0.04, pz), Vector3(0.32, 0.08, 0.32), material.rust, tower)
+	# Cross-bracing beams between tower legs on both lower and upper bays.
+	for brace_y in [base_y + WATCHTOWER_HEIGHT * 0.45, tower_level1_y + UPPER_RISE * 0.55]:
+		for face_z in [WATCHTOWER.y - half + 0.14, WATCHTOWER.y + half - 0.14]:
+			box(Vector3(WATCHTOWER.x, brace_y, face_z), Vector3(WATCHTOWER_SIZE - 0.28, 0.14, 0.12), material.wood, tower)
+		for face_x in [WATCHTOWER.x - half + 0.14, WATCHTOWER.x + half - 0.14]:
+			box(Vector3(face_x, brace_y, WATCHTOWER.y), Vector3(0.12, 0.14, WATCHTOWER_SIZE - 0.28), material.wood, tower)
+
+	# Level 1 deck (open West side for Flight 1 arrival and Flight 2A departure) & Level 2 top deck.
+	_watchtower_deck_parapets(tower, tower_level1_y, half, true)
+	_watchtower_deck_parapets(tower, tower_deck_y, half, false)
+
+	var lamp_pos := Vector3(WATCHTOWER.x + half - 0.24, tower_deck_y + 1.92, WATCHTOWER.y + half - 0.24)
+	_lamp(lamp_pos, Color("#ffb868"), 5.6, PI)
+
+	# Flight 1: ground (West) -> Level 1 deck (north-west opening, 16 steps).
+	var stair_z := WATCHTOWER.y - 0.65
+	var stair_start := Vector3(WATCHTOWER.x - half - 4.8, surface_height(WATCHTOWER.x - half - 4.8, stair_z), stair_z)
+	var stair_top := Vector3(WATCHTOWER.x - half - 0.16, tower_level1_y + 0.01, stair_z)
+	var stair_bridge := Vector3(WATCHTOWER.x - half + 0.30, tower_level1_y + 0.01, stair_z)
+	_watchtower_stair_run(tower, stair_start, stair_top, stair_bridge, 1.35, 16, true)
+
+	# Flight 2A (5 steps): Level 1 south-west opening -> supported mid-landing (East -> West).
+	var f2a_z := WATCHTOWER.y + 0.72
+	var f2a_start := Vector3(WATCHTOWER.x - half + 0.22, tower_level1_y + 0.01, f2a_z)
+	var f2a_top := Vector3(WATCHTOWER.x - half - 1.60, mid_y + 0.01, f2a_z)
+	var f2a_bridge := Vector3(WATCHTOWER.x - half - 2.05, mid_y + 0.01, f2a_z)
+	_watchtower_stair_run(tower, f2a_start, f2a_top, f2a_bridge, 1.15, 5, false)
+
+	# Mid-landing platform & ground support posts (clear of Flight 1 below).
+	var mid_x := WATCHTOWER.x - half - 2.20
+	box(Vector3(mid_x, mid_y - 0.09, WATCHTOWER.y), Vector3(1.25, 0.18, 2.94), material.wood, tower, true)
+	box(Vector3(mid_x - 0.55, mid_y + 0.37, WATCHTOWER.y), Vector3(0.14, 0.74, 2.94), material.wood, tower, true)
+	box(Vector3(mid_x, mid_y + 0.37, WATCHTOWER.y - 1.40), Vector3(1.25, 0.74, 0.14), material.wood, tower, true)
+	box(Vector3(mid_x, mid_y + 0.37, WATCHTOWER.y + 1.40), Vector3(1.25, 0.74, 0.14), material.wood, tower, true)
+	for mz in [WATCHTOWER.y - 1.40, WATCHTOWER.y + 1.40]:
+		var mg := surface_height(mid_x - 0.50, mz)
+		var mh := (mid_y + 0.78) - (mg - 0.15)
+		box(Vector3(mid_x - 0.50, mg - 0.15 + mh * 0.5, mz), Vector3(0.16, mh, 0.16), material.wood, tower, true)
+
+	# Flight 2B (5 steps): mid-landing -> Level 2 top deck (West -> East, +10 steps total above Level 1).
+	var f2b_start := Vector3(WATCHTOWER.x - half - 1.60, mid_y + 0.01, stair_z)
+	var f2b_top := Vector3(WATCHTOWER.x - half - 0.16, tower_deck_y + 0.01, stair_z)
+	var f2b_bridge := Vector3(WATCHTOWER.x - half + 0.30, tower_deck_y + 0.01, stair_z)
+	_watchtower_stair_run(tower, f2b_start, f2b_top, f2b_bridge, 1.15, 5, false)
+
+	# Watchtower sniper ammo crate tucked in the south-east top deck corner.
 	var crate_at := Vector3(WATCHTOWER.x + half - 0.52, tower_deck_y + 0.08, WATCHTOWER.y + half - 0.52)
 	tower_ammo_display = _ammo_carton(crate_at)
 
-func dynamic_points(_session) -> Dictionary:
+func dynamic_points(session) -> Dictionary:
 	var result := {}
 	var bench := marker(^"Pickups/BenchAmmo")
 	if not ammo_collected and bench != null:
@@ -1158,9 +1670,44 @@ func dynamic_points(_session) -> Dictionary:
 			var node: Node3D = _cache_displays[cache_id]
 			if is_instance_valid(node):
 				result[cache_id] = node.global_position
+	if session != null and session.investigation != null:
+		for cid: String in _clue_nodes:
+			if not bool(session.investigation.clues.get(cid, {}).get("found", false)):
+				var cnode: Node3D = _clue_nodes[cid]
+				if is_instance_valid(cnode):
+					result[StringName("clue_" + cid)] = cnode.global_position
+	for r in _rescue_animals:
+		if is_instance_valid(r):
+			result[StringName("rescue_" + r.animal_id)] = r.global_position + Vector3.UP * 0.45
+	if session != null and is_instance_valid(session.dog) and not session.dog.dead:
+		result[&"companion_care"] = session.dog.global_position + Vector3.UP * 0.55
 	return result
 
 func try_interact(id: StringName, session) -> bool:
+	if id == &"workbench":
+		session.open_workbench()
+		return true
+	if id == &"sanctuary_bowl":
+		session.interact_sanctuary_bowl()
+		return true
+	if id == &"radio":
+		session.interact_radio()
+		return true
+	if id == &"companion_care":
+		session.interact_dog()
+		return true
+	var sid := String(id)
+	if sid.begins_with("clue_"):
+		var cid := sid.substr(5)
+		session.interact_clue(cid)
+		return true
+	if sid.begins_with("rescue_"):
+		var aid := sid.substr(7)
+		for r in _rescue_animals:
+			if is_instance_valid(r) and r.animal_id == aid:
+				session.interact_rescue_animal(r)
+				return true
+		return true
 	if id == &"bench_ammo":
 		session.rules.reserve += 30
 		ammo_collected = true
@@ -1176,15 +1723,29 @@ func try_interact(id: StringName, session) -> bool:
 	if id == &"checkpoint_cache":
 		session.rules.reserve += 24
 		session.rules.meals += 1
+		session.rules.feed += 1
+		session.decoys += 1
+		session.investigation.salvage += 10
 		_cache_collected[id] = true
 		_cache_displays[id].hide()
-		session.rules.say("Checkpoint crate looted: +24 rounds and a ration.")
+		session.rules.say("Checkpoint crate: +24 rounds, +1 ration, +1 decoy, +10 Salvage.")
 		return true
 	if id == &"logging_cache":
 		session.rules.reserve += 20
+		session.rules.feed += 1
+		session.investigation.salvage += 8
 		_cache_collected[id] = true
 		_cache_displays[id].hide()
-		session.rules.say("Logging camp crate looted: +20 rounds.")
+		session.rules.say("Logging crate: +20 rounds, +1 feed, +8 Salvage.")
+		return true
+	if id in [&"north_relay_cache", &"west_outpost_cache", &"east_tower_cache"]:
+		session.rules.reserve += 28
+		session.rules.meals += 1
+		session.decoys += 1
+		session.investigation.salvage += 12
+		_cache_collected[id] = true
+		_cache_displays[id].hide()
+		session.rules.say("Outpost supply crate: +28 rounds, +1 ration, +1 decoy, +12 Salvage.")
 		return true
 	if id == &"arms":
 		session.rules.interact("arms")
@@ -1192,7 +1753,26 @@ func try_interact(id: StringName, session) -> bool:
 		return true
 	return false
 
-func prompt_for(id: StringName, _session) -> String:
+func prompt_for(id: StringName, session) -> String:
+	if id == &"workbench":
+		return "E  Use Workshop Workbench (Craft & Upgrades)"
+	if id == &"sanctuary_bowl":
+		return "E  Feed & care for Sanctuary animals"
+	if id == &"companion_care":
+		return "E  Comfort & feed Scout     H  Follow / Wait"
+	var sid := String(id)
+	if sid.begins_with("clue_") and session != null and session.investigation != null:
+		var cid := sid.substr(5)
+		var c: Dictionary = session.investigation.clues.get(cid, {})
+		if not c.is_empty():
+			if bool(c.requires_uv) and not (session.eli.torch and session.eli.uv_mode):
+				return "E  Inspect %s  (Press U for UV Light)" % c.title
+			return "E  Inspect clue: %s" % c.title
+	if sid.begins_with("rescue_"):
+		var aid := sid.substr(7)
+		for r in _rescue_animals:
+			if is_instance_valid(r) and r.animal_id == aid:
+				return r.rescue_action_prompt()
 	if id == &"bench_ammo":
 		return "E  Pick up thirty spare rounds"
 	if id == &"tower_ammo":
@@ -1201,6 +1781,8 @@ func prompt_for(id: StringName, _session) -> String:
 		return "E  Search checkpoint crate"
 	if id == &"logging_cache":
 		return "E  Search logging crate"
+	if id in [&"north_relay_cache", &"west_outpost_cache", &"east_tower_cache"]:
+		return "E  Search outpost supply crate"
 	return ""
 
 ## Leads the player through the opening objectives: sidearm, filter, water, radio.
@@ -1265,9 +1847,9 @@ func _vehicle_blockers() -> void:
 	blocker.add_child(hatch_shape)
 	var roof_shape := CollisionShape3D.new()
 	var roof_bounds := BoxShape3D.new()
-	roof_bounds.size = Vector3(29.2, 4.0, 15.8)
+	roof_bounds.size = Vector3(29.2, 5.4, 15.8)
 	roof_shape.shape = roof_bounds
-	roof_shape.position = Vector3(0, 4.2, 1.1)
+	roof_shape.position = Vector3(0, 4.9, 1.1)
 	blocker.add_child(roof_shape)
 	add_child(blocker)
 
@@ -1322,10 +1904,11 @@ void vertex() {
 }
 
 void fragment() {
-	bool in_main_bunker = abs(world_pos.x) <= 14.35 && world_pos.z >= -6.90 && world_pos.z <= 5.25 && world_pos.y <= 3.25;
-	bool in_north_stairs = abs(world_pos.x) <= 1.55 && world_pos.z >= -13.00 && world_pos.z <= -6.60 && world_pos.y <= 4.95;
-	bool in_south_stairs = abs(world_pos.x) <= 1.55 && world_pos.z >= 4.95 && world_pos.z <= 9.35 && world_pos.y <= 3.10;
-	if (in_main_bunker || in_north_stairs || in_south_stairs || world_pos.y <= 1.35) {
+	bool in_main_bunker = abs(world_pos.x) <= 14.35 && world_pos.z >= -6.90 && world_pos.z <= 5.25 && world_pos.y <= 4.60;
+	bool in_utility = abs(world_pos.x) <= 14.35 && world_pos.z >= 8.85 && world_pos.z <= 16.20 && world_pos.y <= 2.85;
+	bool in_north_stairs = abs(world_pos.x) <= 1.55 && world_pos.z >= -13.00 && world_pos.z <= -6.60 && world_pos.y <= 6.20;
+	bool in_south_stairs = abs(world_pos.x) <= 1.55 && world_pos.z >= 4.95 && world_pos.z <= 9.35 && world_pos.y <= 4.35;
+	if (in_main_bunker || in_utility || in_north_stairs || in_south_stairs || world_pos.y <= 1.35) {
 		discard;
 	}
 	vec4 tex = texture(drop_tex, UV);
@@ -1460,11 +2043,13 @@ void fragment() {
 func _is_inside_bunker(at: Vector3) -> bool:
 	if at.y <= 1.35:
 		return true
-	if absf(at.x) <= 14.35 and at.z >= -6.90 and at.z <= 5.25 and at.y <= 3.25:
+	if absf(at.x) <= 14.35 and at.z >= -6.90 and at.z <= 5.25 and at.y <= 4.60:
 		return true
-	if absf(at.x) <= 1.55 and at.z >= -13.00 and at.z <= -6.60 and at.y <= 4.95:
+	if absf(at.x) <= 14.35 and at.z >= 8.85 and at.z <= 16.20 and at.y <= 2.85:
 		return true
-	if absf(at.x) <= 1.55 and at.z >= 4.95 and at.z <= 9.35 and at.y <= 3.10:
+	if absf(at.x) <= 1.55 and at.z >= -13.00 and at.z <= -6.60 and at.y <= 6.20:
+		return true
+	if absf(at.x) <= 1.55 and at.z >= 4.95 and at.z <= 9.35 and at.y <= 4.35:
 		return true
 	return false
 
@@ -1607,6 +2192,9 @@ func _build_distant_fire() -> void:
 	var site := Node3D.new()
 	site.name = "DistantCampfire"
 	site.position = at
+	site.add_to_group("fire_sources")
+	site.set_meta("fire_radius", 1.65)
+	site.set_meta("fire_active", true)
 	add_child(site)
 	for i in range(8):
 		var ang := TAU * float(i) / 8.0
@@ -1789,6 +2377,10 @@ func _build_roadblocks() -> void:
 		{"pos": Vector2(94.0, -67.5), "yaw": 1.58, "kind": "highway", "title": "BRIDGE OUT"},
 		{"pos": Vector2(-68.0, -12.0), "yaw": -0.18, "kind": "logs", "title": "BLOCKED TRAIL"},
 		{"pos": Vector2(66.0, -142.0), "yaw": 0.52, "kind": "rocks", "title": "ROCKSLIDE"},
+		{"pos": Vector2(-235.0, -75.0), "yaw": 1.48, "kind": "highway", "title": "WEST CHECKPOINT"},
+		{"pos": Vector2(248.0, -81.0), "yaw": 1.62, "kind": "logs", "title": "WASHED BRIDGE"},
+		{"pos": Vector2(-14.0, -342.0), "yaw": 0.05, "kind": "highway", "title": "QUARANTINE LINE"},
+		{"pos": Vector2(182.0, -330.0), "yaw": 1.54, "kind": "rocks", "title": "NORTH ROCKSLIDE"},
 	]
 	for spec in specs:
 		var pt: Vector2 = spec.pos
@@ -1854,6 +2446,11 @@ func _build_electric_network() -> void:
 			{"pos": Vector2(3.8, -86.0), "broken": true, "yaw": PI * 0.46, "tilt": Vector2(0.36, 0.18), "spark": true},
 			{"pos": Vector2(2.5, -110.0), "broken": false, "yaw": PI * 0.5, "spark": false},
 			{"pos": Vector2(2.0, -134.0), "broken": true, "yaw": PI * 0.5, "snapped": true, "spark": false},
+			{"pos": Vector2(-5.0, -195.0), "broken": false, "yaw": PI * 0.5, "spark": false},
+			{"pos": Vector2(-8.0, -255.0), "broken": false, "yaw": PI * 0.5, "spark": false},
+			{"pos": Vector2(-10.0, -320.0), "broken": true, "yaw": PI * 0.48, "tilt": Vector2(0.28, -0.22), "spark": true},
+			{"pos": Vector2(-7.0, -395.0), "broken": false, "yaw": PI * 0.5, "spark": false},
+			{"pos": Vector2(1.0, -475.0), "broken": true, "yaw": PI * 0.5, "snapped": true, "spark": false},
 		],
 		[
 			{"pos": Vector2(5.2, -63.0), "broken": false, "yaw": 0.0, "skip_post": true},
@@ -1861,6 +2458,10 @@ func _build_electric_network() -> void:
 			{"pos": Vector2(-42.0, -63.5), "broken": false, "yaw": 0.0, "spark": false},
 			{"pos": Vector2(-66.0, -63.5), "broken": true, "yaw": 0.0, "tilt": Vector2(-0.18, 0.44), "spark": true},
 			{"pos": Vector2(-88.0, -62.5), "broken": true, "yaw": 0.0, "snapped": true, "spark": false},
+			{"pos": Vector2(-155.0, -64.0), "broken": false, "yaw": 0.0, "spark": false},
+			{"pos": Vector2(-220.0, -70.0), "broken": false, "yaw": 0.0, "spark": false},
+			{"pos": Vector2(-290.0, -67.0), "broken": true, "yaw": 0.0, "tilt": Vector2(0.22, 0.30), "spark": true},
+			{"pos": Vector2(-345.0, -64.0), "broken": false, "yaw": 0.0, "spark": false},
 		],
 		[
 			{"pos": Vector2(5.2, -63.0), "broken": false, "yaw": 0.0, "skip_post": true},
@@ -1868,6 +2469,15 @@ func _build_electric_network() -> void:
 			{"pos": Vector2(50.0, -64.5), "broken": false, "yaw": 0.0, "spark": false},
 			{"pos": Vector2(74.0, -64.5), "broken": true, "yaw": 0.0, "tilt": Vector2(0.32, -0.22), "spark": false},
 			{"pos": Vector2(92.0, -63.5), "broken": false, "yaw": 0.0, "spark": false},
+			{"pos": Vector2(165.0, -68.0), "broken": false, "yaw": 0.0, "spark": false},
+			{"pos": Vector2(235.0, -76.0), "broken": true, "yaw": 0.0, "tilt": Vector2(-0.28, 0.25), "spark": true},
+			{"pos": Vector2(315.0, -70.0), "broken": false, "yaw": 0.0, "spark": false},
+		],
+		[
+			{"pos": Vector2(-10.0, -320.0), "broken": false, "yaw": 0.0, "skip_post": true},
+			{"pos": Vector2(-95.0, -332.0), "broken": false, "yaw": 0.0, "spark": false},
+			{"pos": Vector2(-175.0, -338.0), "broken": false, "yaw": 0.0, "spark": false},
+			{"pos": Vector2(-265.0, -328.0), "broken": true, "yaw": 0.0, "tilt": Vector2(0.26, 0.34), "spark": false},
 		],
 	]
 
@@ -1953,7 +2563,7 @@ func _spawn_utility_pole(spec: Dictionary, parent: Node3D, spark_mat: Material) 
 
 	var arm_dir := 1.0 if pt.x < 0.0 else -1.0
 	box(Vector3(arm_dir * 0.55, height - 0.95, 0), Vector3(1.15, 0.06, 0.06), material.steel, pivot)
-	box(Vector3(arm_dir * 1.12, height - 1.02, 0), Vector3(0.32, 0.11, 0.22), material.rust if broken else material.amber, pivot)
+	_spawn_lantern_mesh(Vector3(arm_dir * 1.02, height - 1.08, 0), 0.0 if arm_dir > 0.0 else PI, 0.42, 85.0, pivot)
 	if not broken:
 		var lamp := OmniLight3D.new()
 		lamp.position = Vector3(arm_dir * 1.12, height - 1.18, 0)
@@ -2044,6 +2654,11 @@ func _build_random_objects() -> void:
 		{"asset": RUST_WRECK, "pos": Vector2(40.0, -64.2), "yaw": -2.45},
 		{"asset": OVERGROWN_WRECK, "pos": Vector2(-6.5, -104.0), "yaw": 1.15},
 		{"asset": RUST_WRECK, "pos": Vector2(-77.0, -24.0), "yaw": -0.62},
+		{"asset": OVERGROWN_WRECK, "pos": Vector2(-165.0, -71.0), "yaw": 1.38},
+		{"asset": RUST_WRECK, "pos": Vector2(180.0, -74.0), "yaw": -1.25},
+		{"asset": OVERGROWN_WRECK, "pos": Vector2(-12.0, -280.0), "yaw": 0.72},
+		{"asset": RUST_WRECK, "pos": Vector2(-190.0, -342.0), "yaw": -2.10},
+		{"asset": OVERGROWN_WRECK, "pos": Vector2(215.0, -255.0), "yaw": 0.94},
 	]:
 		_place_wreck(wreck_spec.asset, wreck_spec.pos, wreck_spec.yaw, Vector3(2.2, 1.35, 4.4))
 
@@ -2052,14 +2667,14 @@ func _build_random_objects() -> void:
 	cp.position = cp_base
 	cp.rotation.y = 0.25
 	props.add_child(cp)
-	box(Vector3(0, 1.15, -1.1), Vector3(3.2, 2.3, 0.18), material.wood, cp, true)
+	box(Vector3(0, 1.45, -1.1), Vector3(3.2, 2.9, 0.18), material.wood, cp, true)
 	for sx in [-1.5, 1.5]:
-		box(Vector3(sx, 1.15, 0.0), Vector3(0.18, 2.3, 2.2), material.wood, cp, true)
-	var cp_roof := box(Vector3(0, 2.38, 0.05), Vector3(3.6, 0.14, 2.6), material.rust, cp)
+		box(Vector3(sx, 1.45, 0.0), Vector3(0.18, 2.9, 2.2), material.wood, cp, true)
+	var cp_roof := box(Vector3(0, 2.98, 0.05), Vector3(3.6, 0.14, 2.6), material.rust, cp, true)
 	cp_roof.rotation.x = 0.12
 	box(Vector3(-0.6, 0.45, -0.35), Vector3(1.1, 0.85, 0.7), material.wood, cp, true)
 	cylinder(Vector3(2.1, 0.46, 0.4), 0.29, 0.92, material.rust, cp)
-	_sign("CHECKPOINT 07", Vector3(0.0, 2.02, 1.18), 0.0, 20, cp)
+	_sign("CHECKPOINT 07", Vector3(0.0, 2.52, 1.18), 0.0, 20, cp)
 	_cache_displays[&"checkpoint_cache"] = _ammo_carton(cp_base + Vector3(0.55, 0.12, 0.35))
 	_cache_collected[&"checkpoint_cache"] = false
 
@@ -2072,10 +2687,33 @@ func _build_random_objects() -> void:
 	_cache_displays[&"logging_cache"] = _ammo_carton(log_base + Vector3(1.6, 0.98, 0.6))
 	_cache_collected[&"logging_cache"] = false
 
+	# Three distant 10x territory supply outposts (North Relay, West Outpost, East Lookout).
+	for camp in [
+		{"id": &"north_relay_cache", "pos": Vector2(-18.0, -326.0), "title": "NORTH RELAY", "yaw": 0.15},
+		{"id": &"west_outpost_cache", "pos": Vector2(-228.0, -68.0), "title": "WEST OUTPOST", "yaw": 1.45},
+		{"id": &"east_tower_cache", "pos": Vector2(232.0, -88.0), "title": "EAST LOOKOUT", "yaw": -1.35},
+	]:
+		var cpos := Vector3(camp.pos.x, surface_height(camp.pos.x, camp.pos.y), camp.pos.y)
+		var out_node := Node3D.new()
+		out_node.position = cpos
+		out_node.rotation.y = camp.yaw
+		props.add_child(out_node)
+		box(Vector3(0.0, 0.45, 0.0), Vector3(1.05, 0.90, 0.95), material.wood, out_node, true)
+		cylinder(Vector3(1.4, 0.46, 0.2), 0.29, 0.92, material.rust, out_node)
+		box(Vector3(1.4, 0.46, 0.2), Vector3(0.55, 0.92, 0.55), material.rust, out_node, true).hide()
+		_lamp(Vector3(-1.1, 1.85, 0.0), Color("#ffb868"), 9.0, 0.0, out_node)
+		box(Vector3(-1.1, 0.95, 0.0), Vector3(0.14, 1.9, 0.14), material.wood, out_node, true)
+		_sign(camp.title, Vector3(0.0, 1.32, 0.45), 0.0, 22, out_node)
+		_cache_displays[camp.id] = _ammo_carton(cpos + Vector3(0.0, 0.98, 0.0))
+		_cache_collected[camp.id] = false
+
 	for sp in [
 		{"pos": Vector2(-5.2, -62.5), "yaw": 0.45, "text": "HWY 7  <->  NORTH RIDGE"},
 		{"pos": Vector2(5.4, -33.0), "yaw": -0.35, "text": "SHELTER 07  ->"},
 		{"pos": Vector2(-53.5, -63.0), "yaw": 0.25, "text": "LOGGING TRAIL"},
+		{"pos": Vector2(-8.0, -334.0), "yaw": 0.20, "text": "BELTWAY 14  <->  QUARANTINE"},
+		{"pos": Vector2(-218.0, -72.0), "yaw": 1.40, "text": "WEST VALLEY PASS"},
+		{"pos": Vector2(226.0, -78.0), "yaw": -1.35, "text": "EAST TIMBER BRIDGE"},
 	]:
 		var sy := surface_height(sp.pos.x, sp.pos.y)
 		var post := Vector3(sp.pos.x, sy, sp.pos.y)
@@ -2086,8 +2724,8 @@ func _build_random_objects() -> void:
 
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 808
-	for _i in range(64):
-		var at := Vector2(rng.randf_range(-112.0, 112.0), rng.randf_range(-168.0, 20.0))
+	for _i in range(160):
+		var at := Vector2(rng.randf_range(-375.0, 375.0), rng.randf_range(-555.0, 72.0))
 		if absf(at.x) < 17.5 and at.y > -29.0 and at.y < 11.0:
 			continue
 		if SOIL_TERRAIN.road_distance(at) < 3.6:
@@ -2096,63 +2734,22 @@ func _build_random_objects() -> void:
 		var kind := rng.randi_range(0, 3)
 		if kind == 0:
 			var barrel := cylinder(Vector3(at.x, y + (0.46 if rng.randf() > 0.3 else 0.29), at.y), 0.29, 0.92, material.rust if rng.randf() > 0.3 else material.blue, props)
+			barrel.visibility_range_end = 110.0
 			if barrel.position.y < y + 0.35:
 				barrel.rotation = Vector3(PI * 0.5, rng.randf() * TAU, 0.0)
 			box(Vector3(at.x, y + 0.38, at.y), Vector3(0.55, 0.76, 0.55), material.rust, props, true).hide()
 		elif kind == 1:
 			var crate := box(Vector3(at.x, y + 0.36, at.y), Vector3(rng.randf_range(0.65, 1.15), 0.72, rng.randf_range(0.65, 1.15)), material.wood, props, true)
 			crate.rotation.y = rng.randf() * TAU
+			crate.visibility_range_end = 110.0
 		elif kind == 2:
 			var block := box(Vector3(at.x, y + 0.32, at.y), Vector3(1.45, 0.64, 0.52), material.concrete, props, true)
 			block.rotation.y = rng.randf() * TAU
+			block.visibility_range_end = 110.0
 		else:
-			cylinder(Vector3(at.x, y + 0.32, at.y), 0.28, 0.64, material.trunk, props, 0.24)
+			var stump := cylinder(Vector3(at.x, y + 0.32, at.y), 0.28, 0.64, material.trunk, props, 0.24)
+			stump.visibility_range_end = 110.0
 			box(Vector3(at.x, y + 0.32, at.y), Vector3(0.52, 0.64, 0.52), material.trunk, props, true).hide()
-
-func _tree_variant(at: Vector3, var_idx: int, height: float, rotation_angle: float, solid := true) -> void:
-	if _tree_scenes.is_empty():
-		for entry in TREE_VARIETIES:
-			_tree_scenes.append(load(entry.scene) as PackedScene)
-	var cfg: Dictionary = TREE_VARIETIES[var_idx]
-	var ps: PackedScene = _tree_scenes[var_idx]
-	if ps == null:
-		return
-	at.y = surface_height(at.x, at.z) - 0.03
-	var tree: Node3D = StaticBody3D.new() if solid else Node3D.new()
-	tree.name = "TreeVariety" if solid else "OuterTreeVariety"
-	tree.position = at
-	tree.rotation.y = rotation_angle
-	if solid:
-		tree.add_to_group("forest_trunk")
-		tree.add_to_group("tree_variety")
-	trees.add_child(tree)
-	var scale_f := height / maxf(float(cfg.base_h), 1.0)
-	var visual := ps.instantiate() as Node3D
-	visual.scale = Vector3.ONE * scale_f
-	_tint_tree_meshes(visual, cfg.tint)
-	tree.add_child(visual)
-	if solid:
-		var bounds := CylinderShape3D.new()
-		bounds.radius = float(cfg.radius)
-		bounds.height = height * 0.72
-		var contact := CollisionShape3D.new()
-		contact.position.y = bounds.height * 0.5
-		contact.shape = bounds
-		tree.add_child(contact)
-
-func _tint_tree_meshes(node: Node, tint: Color) -> void:
-	if node is MeshInstance3D and node.mesh != null:
-		var mi := node as MeshInstance3D
-		for i in range(mi.mesh.get_surface_count()):
-			var src := mi.mesh.surface_get_material(i) as StandardMaterial3D
-			if src == null:
-				continue
-			var dup := src.duplicate() as StandardMaterial3D
-			dup.albedo_color = dup.albedo_color * tint
-			dup.roughness = maxf(0.92, dup.roughness)
-			mi.set_surface_override_material(i, dup)
-	for child in node.get_children():
-		_tint_tree_meshes(child, tint)
 
 func _build_wildlife() -> void:
 	var holder := Node3D.new()
@@ -2166,18 +2763,39 @@ func _build_wildlife() -> void:
 		{"species": "deer", "pos": Vector2(-21.5, -51.0)},
 		{"species": "stag", "pos": Vector2(28.0, -52.0)},
 		{"species": "fox", "pos": Vector2(-34.0, -38.0)},
-		{"species": "fox", "pos": Vector2(44.0, -88.0)},
+		{"species": "lynx", "pos": Vector2(44.0, -88.0)},
 		{"species": "wolf", "pos": Vector2(-46.0, -96.0)},
 		{"species": "wolf", "pos": Vector2(-50.0, -92.0)},
 		{"species": "deer", "pos": Vector2(68.0, -108.0)},
 		{"species": "stag", "pos": Vector2(-78.0, -118.0)},
 		{"species": "stray", "pos": Vector2(-14.0, -78.0)},
-		{"species": "fox", "pos": Vector2(18.0, -124.0)},
+		{"species": "raccoon", "pos": Vector2(18.0, -124.0)},
 		{"species": "deer", "pos": Vector2(82.0, -34.0)},
 		{"species": "wolf", "pos": Vector2(56.0, -148.0)},
 		{"species": "stray", "pos": Vector2(-84.0, -28.0)},
 		{"species": "stag", "pos": Vector2(-26.0, -152.0)},
-		{"species": "deer", "pos": Vector2(22.0, -42.0)},
+		{"species": "lynx", "pos": Vector2(22.0, -42.0)},
+		# Expanded 10x territory wildlife
+		{"species": "stag", "pos": Vector2(-160.0, -180.0)},
+		{"species": "deer", "pos": Vector2(-175.0, -186.0)},
+		{"species": "wolf", "pos": Vector2(-240.0, -95.0)},
+		{"species": "wolf", "pos": Vector2(-248.0, -101.0)},
+		{"species": "lynx", "pos": Vector2(-290.0, -240.0)},
+		{"species": "raccoon", "pos": Vector2(-140.0, -35.0)},
+		{"species": "deer", "pos": Vector2(-315.0, -410.0)},
+		{"species": "stag", "pos": Vector2(-180.0, -445.0)},
+		{"species": "fox", "pos": Vector2(-60.0, -390.0)},
+		{"species": "deer", "pos": Vector2(45.0, -365.0)},
+		{"species": "wolf", "pos": Vector2(145.0, -260.0)},
+		{"species": "lynx", "pos": Vector2(220.0, -195.0)},
+		{"species": "stag", "pos": Vector2(275.0, -310.0)},
+		{"species": "deer", "pos": Vector2(190.0, -460.0)},
+		{"species": "stray", "pos": Vector2(310.0, -110.0)},
+		{"species": "raccoon", "pos": Vector2(125.0, -22.0)},
+		{"species": "deer", "pos": Vector2(-95.0, -515.0)},
+		{"species": "wolf", "pos": Vector2(85.0, -505.0)},
+		{"species": "fox", "pos": Vector2(-255.0, 22.0)},
+		{"species": "deer", "pos": Vector2(245.0, 18.0)},
 	]
 	for spec in animal_spawns:
 		var pt: Vector2 = spec.pos
@@ -2198,26 +2816,38 @@ func _build_wildlife() -> void:
 	for blk in _roadblocks:
 		_perch_points.append(Vector3(blk.x - 1.2, surface_height(blk.x - 1.2, blk.y) + 0.92, blk.y))
 
-	for i in range(mini(10, _perch_points.size())):
+	for i in range(mini(16, _perch_points.size())):
 		var at: Vector3 = _perch_points[i]
 		var crow := CROW.new()
+		crow.kind = "owl" if (i >= 10 and i % 4 == 0) else "crow"
 		holder.add_child(crow)
 		crow.setup_perched(at, at)
 		_crows.append(crow)
 
-	for flock_center in [
-		Vector3(0.0, 2.5, -45.0),
-		Vector3(-4.0, 2.5, -72.0),
-		Vector3(17.5, 2.5, -76.0),
-		Vector3(-3.0, 2.5, -142.0),
-		Vector3(-68.0, 2.5, -34.0),
-		Vector3(62.0, 2.5, -68.0),
-		Vector3(13.8, 2.5, -25.5),
-		Vector3(-42.0, 2.5, -108.0),
-	]:
+	var soar_specs := [
+		{"center": Vector3(0.0, 2.5, -45.0), "kind": "crow"},
+		{"center": Vector3(-4.0, 2.5, -72.0), "kind": "crow"},
+		{"center": Vector3(17.5, 2.5, -76.0), "kind": "crow"},
+		{"center": Vector3(-3.0, 2.5, -142.0), "kind": "crow"},
+		{"center": Vector3(-68.0, 2.5, -34.0), "kind": "crow"},
+		{"center": Vector3(62.0, 2.5, -68.0), "kind": "crow"},
+		{"center": Vector3(13.8, 2.5, -25.5), "kind": "crow"},
+		{"center": Vector3(-42.0, 2.5, -108.0), "kind": "eagle"},
+		{"center": Vector3(-175.0, 3.0, -240.0), "kind": "eagle"},
+		{"center": Vector3(-250.0, 3.0, -85.0), "kind": "crow"},
+		{"center": Vector3(235.0, 3.0, -90.0), "kind": "crow"},
+		{"center": Vector3(-12.0, 3.0, -340.0), "kind": "eagle"},
+		{"center": Vector3(165.0, 3.0, -330.0), "kind": "crow"},
+		{"center": Vector3(-280.0, 3.0, -450.0), "kind": "eagle"},
+		{"center": Vector3(260.0, 3.0, -440.0), "kind": "crow"},
+	]
+	for s_spec in soar_specs:
 		var crow := CROW.new()
+		crow.kind = s_spec.kind
 		holder.add_child(crow)
-		crow.setup_soaring(flock_center, rng.randf_range(10.0, 20.0), rng.randf_range(11.0, 19.0))
+		var r := rng.randf_range(12.0, 24.0)
+		var alt := rng.randf_range(12.0, 22.0)
+		crow.setup_soaring(s_spec.center, r, alt)
 		_crows.append(crow)
 
 func _update_wildlife(delta: float) -> void:
@@ -2228,15 +2858,161 @@ func _update_wildlife(delta: float) -> void:
 	var cruiser: Node3D = session.get("cruiser") as Node3D
 	var player_pos := eli.global_position if is_instance_valid(eli) else Vector3.ZERO
 	var car_pos := cruiser.global_position if is_instance_valid(cruiser) else Vector3.INF
+	var sneaking := Input.is_action_pressed("sneak")
 	for i in range(_wildlife.size() - 1, -1, -1):
 		var a: Node3D = _wildlife[i]
 		if not is_instance_valid(a):
 			_wildlife.remove_at(i)
 			continue
-		a.call("step", delta, player_pos, car_pos, self)
+		a.call("step", delta, player_pos, car_pos, self, sneaking)
 	for i in range(_crows.size() - 1, -1, -1):
 		var c: Node3D = _crows[i]
 		if not is_instance_valid(c):
 			_crows.remove_at(i)
 			continue
 		c.call("step", delta, player_pos, car_pos, self)
+
+func _build_sanctuary_pen() -> void:
+	var pen := Node3D.new()
+	pen.name = "SanctuaryPen"
+	add_child(pen)
+	var center := Vector2(-6.0, -16.0)
+	var gy := surface_height(center.x, center.y)
+	# Cozy low timber fence enclosure (leaves open entry facing east toward the hatch)
+	for z_off: float in [-2.2, 2.2]:
+		for x_off: float in [-2.0, 0.0]:
+			var px: float = center.x + x_off
+			var pz: float = center.y + z_off
+			var py: float = surface_height(px, pz)
+			box(Vector3(px, py + 0.42, pz), Vector3(0.10, 0.84, 0.10), material.wood, pen)
+		var rail_y: float = surface_height(center.x - 1.0, center.y + z_off)
+		box(Vector3(center.x - 1.0, rail_y + 0.58, center.y + z_off), Vector3(2.2, 0.08, 0.08), material.wood, pen)
+		box(Vector3(center.x - 1.0, rail_y + 0.28, center.y + z_off), Vector3(2.2, 0.08, 0.08), material.wood, pen)
+	var west_y := surface_height(center.x - 2.2, center.y)
+	box(Vector3(center.x - 2.2, west_y + 0.58, center.y), Vector3(0.08, 0.08, 4.4), material.wood, pen)
+	box(Vector3(center.x - 2.2, west_y + 0.28, center.y), Vector3(0.08, 0.08, 4.4), material.wood, pen)
+	# Bedding straw patch & water/care bowl
+	box(Vector3(center.x - 0.9, gy + 0.03, center.y - 0.5), Vector3(2.4, 0.06, 2.6), material.tan, pen)
+	cylinder(Vector3(center.x + 0.2, gy + 0.12, center.y + 0.5), 0.34, 0.20, material.blue, pen)
+	_lamp(Vector3(center.x - 2.0, gy + 1.45, center.y + 2.0), Color("#ffd28e"), 6.2, 0.0, pen)
+
+func _build_rescue_animals() -> void:
+	var holder := Node3D.new()
+	holder.name = "RescueAnimals"
+	add_child(holder)
+	var specs := [
+		{"id": "fox", "name": "Pip", "pos": Vector2(-32.0, -76.0), "sanctuary": Vector2(-7.2, -16.8)},
+		{"id": "deer", "name": "Willow", "pos": Vector2(-68.0, -44.0), "sanctuary": Vector2(-5.2, -16.9)},
+		{"id": "owl", "name": "Barnaby", "pos": Vector2(28.0, -48.0), "sanctuary": Vector2(-6.5, -14.8)},
+		{"id": "shepherd", "name": "Max", "pos": Vector2(48.0, -68.0), "sanctuary": Vector2(-4.5, -15.1)},
+	]
+	for spec in specs:
+		var r := RESCUE_ANIMAL.new()
+		r.animal_id = spec.id
+		r.display_name = spec.name
+		var pt: Vector2 = spec.pos
+		r.rescue_pos = Vector3(pt.x, surface_height(pt.x, pt.y) + 0.04, pt.y)
+		var sp: Vector2 = spec.sanctuary
+		r.sanctuary_pos = Vector3(sp.x, surface_height(sp.x, sp.y) + 0.04, sp.y)
+		r.position = r.rescue_pos
+		holder.add_child(r)
+		_rescue_animals.append(r)
+	# Place two jammed wrecked vehicles flanking Max (shepherd) so he is visibly stuck between them!
+	_place_wreck(OVERGROWN_WRECK, Vector2(46.25, -68.2), 0.14, Vector3(2.15, 1.35, 4.35))
+	_place_wreck(RUST_WRECK, Vector2(49.75, -67.8), -0.18, Vector3(1.85, 1.28, 4.24))
+
+func _build_clues() -> void:
+	var holder := Node3D.new()
+	holder.name = "DetectiveClues"
+	add_child(holder)
+	var specs := [
+		{"id": "radio_tape", "pos": Vector3(11.3, 0.96, -4.85), "uv": false, "color": Color("#e8b86b")},
+		{"id": "uv_manifest", "pos": Vector3(-10.6, surface_height(-10.6, -23.5) + 0.25, -23.5), "uv": true, "color": Color("#8b6cff")},
+		{"id": "checkpoint_log", "pos": Vector3(-10.1, surface_height(-10.1, -59.8) + 0.92, -59.8), "uv": false, "color": Color("#e8b86b")},
+		{"id": "relay_sample", "pos": Vector3(-18.0, surface_height(-18.0, -326.0) + 1.05, -326.0), "uv": false, "color": Color("#6ee0cc")},
+		{"id": "campfire_notes", "pos": Vector3(16.1, surface_height(16.1, -74.6) + 0.24, -74.6), "uv": true, "color": Color("#8b6cff")},
+		{"id": "west_recording", "pos": Vector3(-228.0, surface_height(-228.0, -68.0) + 1.05, -68.0), "uv": false, "color": Color("#e8b86b")},
+	]
+	for spec in specs:
+		var node := Node3D.new()
+		node.name = "Clue_" + spec.id
+		node.position = spec.pos
+		holder.add_child(node)
+		var paper_mat := make_material(Color("#e8dec6") if not spec.uv else Color("#cfc5e8"))
+		paper_mat.emission_enabled = true
+		paper_mat.emission = spec.color
+		paper_mat.emission_energy_multiplier = 0.65 if not spec.uv else 0.35
+		box(Vector3.ZERO, Vector3(0.28, 0.04, 0.22), paper_mat, node)
+		var badge := round_piece(Vector3(0.0, 0.14, 0.0), Vector3(0.11, 0.11, 0.11), paper_mat, node)
+		badge.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if spec.uv:
+			var uv_mat := StandardMaterial3D.new()
+			uv_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			uv_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			uv_mat.albedo_color = Color(0.55, 0.36, 1.0, 0.20)
+			var ring := MeshInstance3D.new()
+			var torus := TorusMesh.new()
+			torus.inner_radius = 0.35
+			torus.outer_radius = 0.44
+			ring.mesh = torus
+			ring.material_override = uv_mat
+			ring.position.y = 0.05
+			ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			node.add_child(ring)
+			_uv_decals.append(ring)
+		_clue_nodes[spec.id] = node
+
+func _update_clues_and_rescues(delta: float) -> void:
+	var session := get_parent()
+	if session == null:
+		return
+	var eli = session.get("eli")
+	var player_pos: Vector3 = eli.global_position if is_instance_valid(eli) else Vector3.ZERO
+	for r in _rescue_animals:
+		if is_instance_valid(r):
+			r.step(delta, player_pos)
+	var uv_active: bool = eli != null and bool(eli.get("torch")) and bool(eli.get("uv_mode"))
+	for d in _uv_decals:
+		if is_instance_valid(d) and d.material_override is StandardMaterial3D:
+			var mat := d.material_override as StandardMaterial3D
+			var near := player_pos.distance_to(d.global_position) < 16.0
+			mat.albedo_color.a = 0.88 if (uv_active and near) else 0.16
+
+func mark_clue_collected(cid: String) -> void:
+	var node: Node3D = _clue_nodes.get(cid)
+	if is_instance_valid(node):
+		node.visible = false
+
+func nearest_discovery_target(from: Vector3, session) -> Dictionary:
+	var best_pos := Vector3.INF
+	var best_label := ""
+	var best_dist := INF
+	if session != null and session.investigation != null:
+		for cid: String in _clue_nodes:
+			if not bool(session.investigation.clues.get(cid, {}).get("found", false)):
+				var cn: Node3D = _clue_nodes[cid]
+				if is_instance_valid(cn):
+					var d := from.distance_to(cn.global_position)
+					if d < best_dist:
+						best_dist = d
+						best_pos = cn.global_position
+						best_label = str(session.investigation.clues[cid].title)
+	for r in _rescue_animals:
+		if is_instance_valid(r) and not r.rescued:
+			var d := from.distance_to(r.global_position)
+			if d < best_dist:
+				best_dist = d
+				best_pos = r.global_position
+				best_label = "%s (needs rescue)" % r.display_name
+	if best_pos == Vector3.INF:
+		return {}
+	return {"pos": best_pos, "label": best_label, "dist": best_dist}
+
+func is_in_cover(at: Vector3) -> bool:
+	if not is_outdoors(at):
+		return false
+	var p2 := Vector2(at.x, at.z)
+	for s in _shrub_positions:
+		if p2.distance_squared_to(s) < 6.25:
+			return true
+	return false

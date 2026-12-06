@@ -21,5 +21,6 @@ extends Resource
 @export var health := 2
 @export var speed_range := Vector2(1.0, 1.6)
 @export var notice_range := Vector2(11.2, 15.5)
+@export var hearing_sensitivity := 1.0
 @export var reach := 1.45
 @export var damage := 8.0

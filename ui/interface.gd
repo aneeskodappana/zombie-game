@@ -1,7 +1,17 @@
 extends CanvasLayer
 
-var minimap_wide := false
+const JOURNAL_OVERLAY := preload("res://ui/journal_overlay.gd")
+const WORKBENCH_OVERLAY := preload("res://ui/workbench_overlay.gd")
+
+const MINIMAP_RADII := [68.0, 180.0, 420.0]
+var minimap_zoom_idx := 0
+var minimap_wide := false:
+	set(v):
+		minimap_wide = v
+		minimap_zoom_idx = 1 if v else 0
 var _minimap: MinimapView
+var journal_overlay: Control
+var workbench_overlay: Control
 
 func _ready() -> void:
 	var display := Overlay.new()
@@ -19,23 +29,90 @@ func _ready() -> void:
 	add_child(_minimap)
 	move_child(_minimap, 1)
 
+	journal_overlay = JOURNAL_OVERLAY.new()
+	journal_overlay.closed.connect(close_modals)
+	add_child(journal_overlay)
+
+	workbench_overlay = WORKBENCH_OVERLAY.new()
+	workbench_overlay.closed.connect(close_modals)
+	add_child(workbench_overlay)
+
+	var journal_btn := Button.new()
+	journal_btn.text = "Journal [J]"
+	journal_btn.custom_minimum_size = Vector2(110, 40)
+	journal_btn.pressed.connect(toggle_journal)
+	$PauseActions.add_child(journal_btn)
+	$PauseActions.move_child(journal_btn, 0)
 	$PauseActions/Restart.pressed.connect(func(): get_tree().reload_current_scene.call_deferred())
 	$PauseActions/Exit.pressed.connect(func(): get_tree().quit())
+
+func attach_overlays(session) -> void:
+	if journal_overlay != null:
+		journal_overlay.session = session
+	if workbench_overlay != null:
+		workbench_overlay.session = session
+
+func is_modal_open() -> bool:
+	return (journal_overlay != null and journal_overlay.visible) or (workbench_overlay != null and workbench_overlay.visible)
+
+func toggle_journal() -> void:
+	if journal_overlay == null:
+		return
+	var session = get_parent()
+	if journal_overlay.visible:
+		close_modals()
+	else:
+		if workbench_overlay != null:
+			workbench_overlay.visible = false
+		journal_overlay.open_board()
+		session.mouse_released = true
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func open_workbench() -> void:
+	if workbench_overlay == null:
+		return
+	var session = get_parent()
+	if journal_overlay != null:
+		journal_overlay.visible = false
+	workbench_overlay.open_workbench()
+	session.mouse_released = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func open_radio_ally() -> void:
+	if workbench_overlay == null:
+		return
+	var session = get_parent()
+	if journal_overlay != null:
+		journal_overlay.visible = false
+	workbench_overlay.open_radio_ally()
+	session.mouse_released = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func close_modals() -> void:
+	var session = get_parent()
+	if journal_overlay != null:
+		journal_overlay.visible = false
+	if workbench_overlay != null:
+		workbench_overlay.visible = false
+	session.mouse_released = false
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_M:
 		var session = get_parent()
-		if not session.down and not session.guide:
-			minimap_wide = not minimap_wide
+		if not session.down and not session.guide and not is_modal_open():
+			minimap_zoom_idx = (minimap_zoom_idx + 1) % MINIMAP_RADII.size()
+			minimap_wide = minimap_zoom_idx > 0
 			get_viewport().set_input_as_handled()
 
 func _process(_delta: float) -> void:
 	var session = get_parent()
-	$PauseActions.visible = session.mouse_released and not session.guide and not session.down and not session.eli.face_camera.current
+	var modal := is_modal_open()
+	$PauseActions.visible = session.mouse_released and not modal and not session.guide and not session.down and not session.eli.face_camera.current
 	var view_size := get_viewport().get_visible_rect().size
-	_minimap.visible = not session.guide and not session.down and not session.eli.face_camera.current and view_size.x >= 520.0
+	_minimap.visible = not modal and not session.guide and not session.down and not session.eli.face_camera.current and view_size.x >= 520.0
 	if _minimap.visible:
-		_minimap.position = Vector2(view_size.x - 187.0, 112.0)
+		_minimap.position = Vector2(view_size.x - 187.0, 19.0)
 		_minimap.size = Vector2(168.0, 168.0)
 		_minimap.queue_redraw()
 
@@ -43,6 +120,9 @@ class Overlay extends Control:
 	const INK := Color("#ede7d7")
 	const MUTED := Color("#bcbaa7")
 	const AMBER := Color("#e9b677")
+	const TEAL := Color("#7dd1c4")
+	const GREEN := Color("#83c987")
+	const UV_COL := Color("#b388ff")
 	const BORDER := Color("#5c5140")
 	const PANEL := Color(0.063, 0.068, 0.051, 0.89)
 	var session  ## The GameSession.
@@ -56,34 +136,25 @@ class Overlay extends Control:
 		if w < 300 or not is_instance_valid(session.eli):
 			return
 		if session.eli.face_camera.current:
-			_center_box(h - 80, "%s    ·    Mouse to orbit    ·    V  Back" % session.eli.character_name, INK, 16)
 			return
-		var rules = session.rules
 		if session.eli.hurt > 0.0:
 			draw_rect(Rect2(Vector2.ZERO, size), Color(0.62, 0.10, 0.063, session.eli.hurt * 0.68))
+		if session.photo_flash > 0.0:
+			draw_rect(Rect2(Vector2.ZERO, size), Color(0.95, 0.96, 1.0, session.photo_flash * 0.42))
 		if session.guide:
 			_draw_cutaway(w, h)
 			return
-		_panel(Rect2(19, 17, 274, 112))
-		_write(Vector2(32, 40), "THE LONG NIGHT", 18, AMBER)
-		_write(Vector2(32, 61), ("%s  /  %s" % [session.world.display_name, session.world.subtitle]).to_upper(), 12, MUTED)
-		_write(Vector2(32, 84), "DAY %03d   %s   SOLAR %d%%" % [rules.day, rules.clock(), rules.solar_output()], 14, INK)
-		_write(Vector2(32, 109), session.phase_countdown(), 14, AMBER)
-		_panel(Rect2(w - 325, 17, 306, 82))
-		var goal: String = session.destination_name()
-		_write(Vector2(w - 312, 39), "CURRENT OBJECTIVE", 11, AMBER)
-		_write(Vector2(w - 312, 61), goal, 18, INK)
-		_write(Vector2(w - 312, 82), _bearing(), 13, MUTED)
+		if session.ui_modal_open():
+			return
 
 		var center := size * 0.5
-		var prompt: String = session.prompt()
 		var recoil_gap: float = session.eli.kick * 8.0
 		if not session.driving():
 			var scope_alpha: float = session.eli.scope_blend
 			if scope_alpha > 0.02:
-				_draw_scope(w, h, center, scope_alpha, session.eli.scope_magnification())
+				_draw_scope(w, h, center, scope_alpha)
 			var cross_alpha := 0.70 * (1.0 - scope_alpha * 0.75)
-			var cross_col := AMBER if not prompt.is_empty() else Color(0.92, 0.89, 0.8, cross_alpha)
+			var cross_col := Color(0.92, 0.89, 0.8, cross_alpha)
 			for direction in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
 				draw_line(center + direction * (4.0 + recoil_gap), center + direction * (10.0 + recoil_gap), cross_col, 1.55, true)
 		if session.hit_feedback > 0:
@@ -93,76 +164,107 @@ class Overlay extends Control:
 			var thick := 2.5 if crit else 2.0
 			for direction in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
 				draw_line(center + direction * 5.0, center + direction * outer, mark_color, thick, true)
-		if not prompt.is_empty():
-			_center_box(h * 0.5 + 28, prompt, AMBER, 15)
-		if rules.notice_time > 0:
-			_center_box(h - 141, rules.notice, INK, 16)
-		if session.threat_distance < 8.0:
-			var danger := "INFECTED CLOSE" if session.driving() else "INFECTED CLOSE  ·  HOLD SHIFT TO RUN"
-			_center_box(h * 0.28, danger, Color("#e29a81"), 15)
 
-		_panel(Rect2(19, h - 91, 512, 72))
-		_meter(Vector2(31, h - 71), "HEALTH", "%d%%" % int(ceil(rules.health)), rules.health / 100.0, Color("#d1927d"))
-		_meter(Vector2(131, h - 71), "ENERGY", "%d%%" % int(ceil(rules.energy)), rules.energy / 100.0, Color("#acb385"))
-		_meter(Vector2(231, h - 71), "POWER", "%d%%" % int(ceil(rules.power)), rules.power / 100.0, AMBER)
-		_meter(Vector2(331, h - 71), "WATER", "%d L" % int(ceil(rules.water)), rules.water / 60.0, Color("#89b4be"))
-		_meter(Vector2(431, h - 71), "TORCH", "%d%%" % int(ceil(rules.torch_charge)), rules.torch_charge / 100.0, AMBER)
-		_panel(Rect2(w - 303, h - 91, 284, 72))
-		_write(Vector2(w - 290, h - 69), "%s  /  %d MEALS" % [session.weapon_name(), rules.meals], 12, AMBER)
-		var ammo: String = "%02d / %02d" % [rules.loaded, rules.reserve] if session.eli.equipped else "Sidearm in workshop"
-		_write(Vector2(w - 290, h - 42), "Reloading %.1f s" % rules.reloading if rules.reloading > 0 else ammo, 19, INK)
-		var dog_control := "" if not is_instance_valid(session.dog) or session.dog.dead else ("H CALL DOG" if session.dog.waiting else "H DOG WAIT")
-		var controls := "WASD MOVE   SPACE JUMP   C SNEAK   SHIFT RUN   E INTERACT   G GATE   CLICK FIRE   TAB CUTAWAY   " + dog_control + "   V FACE VIEW   ESC OPTIONS"
-		if session.driving():
-			controls = "WASD DRIVE   MOUSE LOOK   V CHANGE VIEW   SPACE BRAKE   E EXIT   G GATE"
-			_write(Vector2(w - 290, h - 26), "%d km/h" % int(round(absf(session.cruiser.speed) * 3.6)), 11, MUTED)
-		elif session.eli.equipped:
-			_write(Vector2(w - 290, h - 26), _weapon_keys(), 11, MUTED)
-		_write(Vector2(21, 151), controls, 12, MUTED)
+		if not session.down and w >= 520.0:
+			_draw_survival_hud(w, h)
+			var fps_rect := Rect2(w - 101, 193, 82, 24)
+			_panel(fps_rect)
+			_write(Vector2(fps_rect.position.x + 9, fps_rect.position.y + 16), "FPS", 11, MUTED)
+			draw_string(ThemeDB.fallback_font, Vector2(fps_rect.position.x + 9, fps_rect.position.y + 16), "%d" % int(round(Engine.get_frames_per_second())), HORIZONTAL_ALIGNMENT_RIGHT, fps_rect.size.x - 18, 12, INK)
 		if session.down:
-			draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.02, 0.015, 0.83))
-			_center_box(h * 0.46, "%s DIDN’T MAKE IT BACK" % session.eli.character_name.to_upper(), Color("#e6a084"), 22)
-			_center_box(h * 0.55, "Press Enter to restart the night", INK, 16)
-		elif session.blocked():
-			_center_box(h * 0.38, "Click outside the buttons to resume", AMBER, 21)
-			_center_box(h * 0.38 + 49, "%s   ·   X  Change character    ·    V  Face view" % session.eli.character_name, INK, 15)
+			draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.02, 0.015, 0.85))
+			_center_banner(h * 0.5 - 38, "SHE DIDN'T MAKE IT BACK", 22, Color("#e89078"))
+			_center_banner(h * 0.5 + 8, "Press Enter to restart", 15, INK)
 
-	func _weapon_keys() -> String:
-		var keys := ""
-		for slot in range(session.weapons.size()):
-			keys += "%d %s  " % [slot + 1, session.weapons[slot].display_name]
-		return keys + "R RELOAD"
+	func _draw_survival_hud(w: float, h: float) -> void:
+		var rules = session.rules
+		var left_w := minf(w - 220.0, 640.0)
+		_panel(Rect2(16, 16, left_w, 60))
+		_write(Vector2(28, 36), "THE LAST GIRL: WILD ESCAPE", 15, AMBER)
+		_write(Vector2(28, 56), "DAY %02d  %s  ·  %s" % [rules.day, rules.clock(), session.phase_countdown()], 11, MUTED)
 
-	func _bearing() -> String:
-		var target: Vector3 = session.destination()
-		if target == Vector3.INF:
-			return "First contact recorded"
-		var forward: Vector3 = -session.eli.global_basis.z
-		var offset: Vector3 = target - session.eli.global_position
-		offset.y = 0
-		var distance := offset.length()
-		if distance < 1.1:
-			return "Nearby"
-		var dir := offset.normalized()
-		if forward.dot(dir) < -0.38:
-			return "%d m  ·  BEHIND" % int(round(distance))
-		var side: float = session.eli.global_basis.x.dot(dir)
-		var heading := "AHEAD" if absf(side) < 0.35 else ("RIGHT" if side > 0 else "LEFT")
-		return "%d m  ·  %s" % [int(round(distance)), heading]
+		var stat_x := 258.0
+		var gap := maxf(68.0, (left_w - 258.0) / 5.0)
+		_stat(stat_x, "HEALTH", "%d%%" % int(rules.health), rules.health / 100.0, Color("#c96b5c"), gap)
+		_stat(stat_x + gap, "ENERGY", "%d%%" % int(rules.energy), rules.energy / 100.0, Color("#9bb87b"), gap)
+		_stat(stat_x + gap * 2.0, "POWER", "%d%%" % int(rules.power), rules.power / 100.0, AMBER, gap)
+		_stat(stat_x + gap * 3.0, "WATER", "%d L" % int(rules.water), rules.water / 60.0, TEAL, gap)
+		var torch_label := "UV" if session.eli.uv_mode else "TORCH"
+		var torch_col := UV_COL if session.eli.uv_mode else AMBER
+		_stat(stat_x + gap * 4.0, torch_label, "%d%%" % int(rules.torch_charge), rules.torch_charge / 100.0, torch_col, gap)
+
+		# Lead, Investigation & Sanctuary Strip
+		var inv = session.investigation
+		var roster = session.roster
+		var lead_w := minf(left_w, 510.0)
+		_panel(Rect2(16, 84, lead_w, 58))
+		var obj_txt: String = session.destination_name()
+		var lead_txt: String = inv.active_lead_text() if inv != null else ""
+		_write(Vector2(28, 102), "LEAD: %s" % lead_txt, 12, TEAL)
+		var stealth_col := GREEN if session.stealth_state in ["HIDDEN", "SHELTER"] else (Color("#ff6b57") if session.stealth_state == "LOUD" else AMBER)
+		var dog_info: Dictionary = roster.animals.get("dog", {}) if roster != null else {}
+		_write(Vector2(28, 122), "STEALTH: %s   ·   CLUES %d/%d   ·   RESCUED %d/%d   ·   SCOUT TRUST %d%%" % [
+			session.stealth_state,
+			inv.found_count() if inv != null else 0,
+			inv.clues.size() if inv != null else 6,
+			roster.rescued_count() if roster != null else 1,
+			roster.total_count() if roster != null else 5,
+			int(dog_info.get("trust", 65.0))
+		], 11, stealth_col)
+		if not obj_txt.is_empty() and obj_txt != "Shelter online":
+			_write(Vector2(28, 136), "SHELTER TASK: " + obj_txt, 10, MUTED)
+
+		# Bottom-right Weapon & Tool Card
+		var card_w := 284.0
+		var card_rect := Rect2(w - card_w - 18, h - 108, card_w, 60)
+		_panel(card_rect)
+		var w_title: String = str(session.weapon_name()) if session.eli.equipped else "UNARMED"
+		var ammo_str := "RELOADING..." if rules.reloading > 0 else ("%d / %d" % [rules.loaded, rules.reserve] if session.eli.equipped else "Locker")
+		var view_tag := "COCKPIT" if (session.driving() and session.cruiser.cockpit_camera.current) else ("1ST PERSON" if session.eli.first_person else "3RD PERSON")
+		_write(Vector2(card_rect.position.x + 12, card_rect.position.y + 20), "[%d] %s   ·   %s" % [session.weapon_slot + 1, w_title, view_tag], 12, AMBER)
+		_write(Vector2(card_rect.position.x + 12, card_rect.position.y + 39), "AMMO %s   ·   DECOYS %d [Q]" % [ammo_str, session.decoys], 12, INK)
+		_write(Vector2(card_rect.position.x + 12, card_rect.position.y + 53), "MEALS %d   ·   FEED %d   ·   SALVAGE %d" % [rules.meals, rules.feed, inv.salvage if inv != null else 0], 10, MUTED)
+
+		# Prompts & Story Notices
+		var prompt_txt: String = session.prompt()
+		if not prompt_txt.is_empty():
+			_center_panel(h - 118, prompt_txt, 34, AMBER)
+		if rules.notice_time > 0.0 and not rules.notice.is_empty():
+			_center_panel(h - 160 if not prompt_txt.is_empty() else h - 118, rules.notice, 34, INK)
+
+		# Compact PC Control Legend
+		_panel(Rect2(16, h - 40, w - 32, 26))
+		_write(Vector2(28, h - 23), "WASD Move · C Sneak · V 1st/3rd · 1-4 Weapons · Q Decoy · F Torch · U UV · P Photo · B Companion · H Dog Stay · J Journal · Tab Map · Esc Pause", 11, MUTED)
+
+	func _stat(x: float, title: String, value: String, ratio: float, color: Color, gap: float) -> void:
+		_write(Vector2(x, 34), title, 10, MUTED)
+		_write(Vector2(x, 51), value, 13, INK)
+		var bar_w := minf(66.0, gap - 12.0)
+		draw_rect(Rect2(x, 57, bar_w, 3), BORDER)
+		draw_rect(Rect2(x, 57, bar_w * clampf(ratio, 0.0, 1.0), 3), color)
+
+	func _center_panel(top: float, value: String, height: float, color: Color) -> void:
+		var width := ThemeDB.fallback_font.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x + 32.0
+		var x := (size.x - width) * 0.5
+		_panel(Rect2(x, top, width, height))
+		_write(Vector2(x + 16, top + height * 0.5 + 5), value, 14, color)
+
+	func _center_banner(top: float, value: String, px: int, color: Color) -> void:
+		var width := ThemeDB.fallback_font.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x + 36.0
+		var x := (size.x - width) * 0.5
+		_panel(Rect2(x, top, width, float(px) + 18.0))
+		_write(Vector2(x + 18, top + float(px) + 5.0), value, px, color)
 
 	func _draw_cutaway(w: float, h: float) -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0.054, 0.058, 0.047, 0.99))
-		_write(Vector2(31, 36), ("%s  /  CUTAWAY" % session.world.subtitle).to_upper(), 21, AMBER)
-		_write(Vector2(32, 61), "WASD Move    Space Jump    Mouse Look    E Interact    F Torch    Right Click Aim    Left Click Fire    R Reload    C Sneak    Shift Run", 15, INK)
 		var image_width := minf(w - 62, (h - 130) * 1.5)
 		var image_height := image_width * 2.0 / 3.0
-		var rect := Rect2(Vector2((w - image_width) * 0.5, 77), Vector2(image_width, image_height))
+		var rect := Rect2(Vector2((w - image_width) * 0.5, (h - image_height) * 0.5), Vector2(image_width, image_height))
 		_panel(rect.grow(2.0))
 		if session.world.cutaway != null:
 			draw_texture_rect(session.world.cutaway, rect, false)
-		_write(Vector2(32, h - 22), "TAB  Back to game     ·     Surface ridge above the living quarters. Cistern and workshop below.", 14, MUTED)
 
-	func _draw_scope(w: float, h: float, center: Vector2, alpha: float, mag: float) -> void:
+	func _draw_scope(w: float, h: float, center: Vector2, alpha: float) -> void:
 		var r := minf(w, h) * 0.41
 		var outer_r := maxf(w, h)
 		var shade := Color(0.02, 0.025, 0.02, 0.78 * alpha)
@@ -188,8 +290,6 @@ class Overlay extends Control:
 			draw_line(center + Vector2(-len_t, off), center + Vector2(len_t, off), hair, 1.0, true)
 			draw_line(center + Vector2(-len_t, -off), center + Vector2(len_t, -off), hair, 1.0, true)
 		draw_circle(center, 2.0, Color(0.96, 0.35, 0.28, 0.85 * alpha))
-		var label := "%.1fx  ·  SCROLL / Z" % mag
-		_write(Vector2(center.x + 22.0, center.y + r * 0.55), label, 13, Color(AMBER.r, AMBER.g, AMBER.b, 0.92 * alpha))
 
 	func _write(at: Vector2, text: String, px: int, color: Color) -> void:
 		draw_string(ThemeDB.fallback_font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, px, color)
@@ -198,40 +298,73 @@ class Overlay extends Control:
 		draw_rect(rect, PANEL)
 		draw_rect(rect, BORDER, false, 1)
 
-	func _center_box(top: float, text: String, color: Color, px: int) -> void:
-		var width := ThemeDB.fallback_font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x + 34
-		var left := (size.x - width) * 0.5
-		_panel(Rect2(left, top, width, px + 22))
-		_write(Vector2(left + 17, top + px + 3), text, px, color)
-
-	func _meter(at: Vector2, label: String, value: String, ratio: float, color: Color) -> void:
-		_write(at, label, 11, MUTED)
-		_write(at + Vector2(0, 21), value, 17, INK)
-		draw_rect(Rect2(at + Vector2(0, 28), Vector2(80, 3)), BORDER)
-		draw_rect(Rect2(at + Vector2(0, 28), Vector2(80 * clampf(ratio, 0, 1), 3)), color)
-
 class MinimapView extends Control:
 	const INK := Color("#ede7d7")
 	const MUTED := Color("#bcbaa7")
 	const AMBER := Color("#e9b677")
 	const BORDER := Color("#5c5140")
 	const PANEL := Color(0.063, 0.068, 0.051, 0.89)
+	const BASE_POS := Vector3(0.0, 2.5, -12.85)
 	var session
 	var interface
+	var _base_path: PackedVector2Array = PackedVector2Array()
+	var _path_timer := 0.0
+	var _last_path_pos := Vector3(1e9, 0.0, 1e9)
 
-	func _to_map(world_xz: Vector2, origin_xz: Vector2, scale_px: float) -> Vector2:
-		return size * 0.5 + (world_xz - origin_xz) * scale_px
+	func _process(delta: float) -> void:
+		_path_timer -= delta
+
+	func _to_map(world_xz: Vector2, origin_xz: Vector2, scale_px: float, right: Vector2, fwd: Vector2) -> Vector2:
+		var d := world_xz - origin_xz
+		return size * 0.5 + Vector2(d.dot(right), -d.dot(fwd)) * scale_px
+
+	func _update_base_path(eli_pos: Vector3) -> void:
+		if not is_instance_valid(session) or session.world == null:
+			_base_path = PackedVector2Array()
+			return
+		var outdoors: bool = session.world.is_outdoors(eli_pos) if session.world.has_method("is_outdoors") else true
+		if not outdoors or eli_pos.distance_to(BASE_POS) < 3.5:
+			_base_path = PackedVector2Array()
+			return
+		if _path_timer > 0.0 and eli_pos.distance_squared_to(_last_path_pos) < 1.0:
+			return
+		var nav_map: RID = session.world.get_world_3d().navigation_map
+		if not nav_map.is_valid() or NavigationServer3D.map_get_iteration_id(nav_map) == 0:
+			return
+		_path_timer = 0.12
+		_last_path_pos = eli_pos
+		var start_pt := NavigationServer3D.map_get_closest_point(nav_map, eli_pos)
+		var end_pt := NavigationServer3D.map_get_closest_point(nav_map, BASE_POS)
+		var pts3d: PackedVector3Array = NavigationServer3D.map_get_path(nav_map, start_pt, end_pt, true)
+		var out := PackedVector2Array()
+		if pts3d.is_empty():
+			out.append(Vector2(eli_pos.x, eli_pos.z))
+			out.append(Vector2(BASE_POS.x, BASE_POS.z))
+		else:
+			if Vector2(eli_pos.x - pts3d[0].x, eli_pos.z - pts3d[0].z).length() > 1.5:
+				out.append(Vector2(eli_pos.x, eli_pos.z))
+			for p3: Vector3 in pts3d:
+				out.append(Vector2(p3.x, p3.z))
+			var base_xz := Vector2(BASE_POS.x, BASE_POS.z)
+			if out[out.size() - 1].distance_to(base_xz) > 1.0:
+				out.append(base_xz)
+		_base_path = out
 
 	func _draw() -> void:
 		if not is_instance_valid(session) or not is_instance_valid(session.eli) or session.world == null:
 			return
 		var rect := Rect2(Vector2.ZERO, size)
 		draw_rect(rect, PANEL)
-		var wide: bool = interface != null and interface.minimap_wide
-		var view_radius := 136.0 if wide else 68.0
+		var zoom_idx: int = interface.minimap_zoom_idx if interface != null else 0
+		var view_radius: float = MINIMAP_RADII[clampi(zoom_idx, 0, MINIMAP_RADII.size() - 1)]
 		var scale_px := (size.x * 0.5) / view_radius
 		var eli_pos: Vector3 = session.eli.global_position
 		var origin_xz := Vector2(eli_pos.x, eli_pos.z)
+		var fwd_3d: Vector3 = -session.eli.global_basis.z
+		var fwd := Vector2(fwd_3d.x, fwd_3d.z).normalized()
+		if fwd.length_squared() < 0.01:
+			fwd = Vector2(0, -1)
+		var right := Vector2(-fwd.y, fwd.x)
 
 		# Range ring
 		draw_arc(size * 0.5, size.x * 0.30, 0.0, TAU, 40, Color(0.36, 0.32, 0.25, 0.45), 1.0, true)
@@ -241,52 +374,78 @@ class MinimapView extends Control:
 			# Soil / dirt roads
 			for road in data.get("soil_roads", []):
 				for i in range(road.size() - 1):
-					draw_line(_to_map(road[i], origin_xz, scale_px), _to_map(road[i + 1], origin_xz, scale_px), Color("#6f5a43"), 2.4, true)
+					draw_line(_to_map(road[i], origin_xz, scale_px, right, fwd), _to_map(road[i + 1], origin_xz, scale_px, right, fwd), Color("#6f5a43"), 2.4, true)
 			# Paved roads + shoulder
 			for road in data.get("paved_roads", []):
 				for i in range(road.size() - 1):
-					var p0 := _to_map(road[i], origin_xz, scale_px)
-					var p1 := _to_map(road[i + 1], origin_xz, scale_px)
+					var p0 := _to_map(road[i], origin_xz, scale_px, right, fwd)
+					var p1 := _to_map(road[i + 1], origin_xz, scale_px, right, fwd)
 					draw_line(p0, p1, Color("#55585c"), 5.0, true)
 					draw_line(p0, p1, Color("#24282e"), 3.2, true)
-			# Bunker footprint & perimeter fence
-			var b_tl := _to_map(Vector2(-14.0, -6.5), origin_xz, scale_px)
-			var b_br := _to_map(Vector2(14.0, 5.5), origin_xz, scale_px)
-			draw_rect(Rect2(b_tl, b_br - b_tl), Color(0.28, 0.30, 0.27, 0.72))
+			# Bunker footprint & perimeter fence (rotated polygon)
+			var b_poly := PackedVector2Array([
+				_to_map(Vector2(-14.0, -6.5), origin_xz, scale_px, right, fwd),
+				_to_map(Vector2(14.0, -6.5), origin_xz, scale_px, right, fwd),
+				_to_map(Vector2(14.0, 5.5), origin_xz, scale_px, right, fwd),
+				_to_map(Vector2(-14.0, 5.5), origin_xz, scale_px, right, fwd),
+			])
+			draw_colored_polygon(b_poly, Color(0.28, 0.30, 0.27, 0.72))
 			var hw: float = data.get("fence_half_w", 16.65)
 			var fz: float = data.get("fence_line", -28.1)
 			var gw: float = data.get("gate_width", 5.5) * 0.5
 			var fence_col := Color("#9ca7a0")
-			draw_line(_to_map(Vector2(-hw, fz), origin_xz, scale_px), _to_map(Vector2(-gw, fz), origin_xz, scale_px), fence_col, 1.5)
-			draw_line(_to_map(Vector2(gw, fz), origin_xz, scale_px), _to_map(Vector2(hw, fz), origin_xz, scale_px), fence_col, 1.5)
-			draw_line(_to_map(Vector2(-hw, fz), origin_xz, scale_px), _to_map(Vector2(-hw, -7.8), origin_xz, scale_px), fence_col, 1.5)
-			draw_line(_to_map(Vector2(hw, fz), origin_xz, scale_px), _to_map(Vector2(hw, -7.8), origin_xz, scale_px), fence_col, 1.5)
+			draw_line(_to_map(Vector2(-hw, fz), origin_xz, scale_px, right, fwd), _to_map(Vector2(-gw, fz), origin_xz, scale_px, right, fwd), fence_col, 1.5)
+			draw_line(_to_map(Vector2(gw, fz), origin_xz, scale_px, right, fwd), _to_map(Vector2(hw, fz), origin_xz, scale_px, right, fwd), fence_col, 1.5)
+			draw_line(_to_map(Vector2(-hw, fz), origin_xz, scale_px, right, fwd), _to_map(Vector2(-hw, -7.8), origin_xz, scale_px, right, fwd), fence_col, 1.5)
+			draw_line(_to_map(Vector2(hw, fz), origin_xz, scale_px, right, fwd), _to_map(Vector2(hw, -7.8), origin_xz, scale_px, right, fwd), fence_col, 1.5)
 			var gate_col := Color("#83c987") if data.get("gate_open", false) else AMBER
-			draw_line(_to_map(Vector2(-gw, fz), origin_xz, scale_px), _to_map(Vector2(gw, fz), origin_xz, scale_px), gate_col, 2.0)
+			draw_line(_to_map(Vector2(-gw, fz), origin_xz, scale_px, right, fwd), _to_map(Vector2(gw, fz), origin_xz, scale_px, right, fwd), gate_col, 2.0)
 
 			# Watchtower & campfire
-			var tw := _to_map(data.get("watchtower", Vector2.ZERO), origin_xz, scale_px)
+			var tw := _to_map(data.get("watchtower", Vector2.ZERO), origin_xz, scale_px, right, fwd)
 			draw_rect(Rect2(tw - Vector2(3, 3), Vector2(6, 6)), AMBER)
-			var fire := _to_map(data.get("fire", Vector2.ZERO), origin_xz, scale_px)
+			var fire := _to_map(data.get("fire", Vector2.ZERO), origin_xz, scale_px, right, fwd)
 			draw_circle(fire, 3.0, Color("#ff842b"))
 
 			# Uncollected roadside caches
 			var collected: Dictionary = data.get("collected", {})
 			var caches: Dictionary = data.get("caches", {})
+			var forager: bool = session.roster != null and session.roster.forager_active()
 			for cid in caches:
 				if not collected.get(cid, false):
 					var node = caches[cid]
 					if is_instance_valid(node):
-						var cp := _to_map(Vector2(node.global_position.x, node.global_position.z), origin_xz, scale_px)
-						draw_circle(cp, 2.5, Color("#7dd1c4"))
+						var cp := _to_map(Vector2(node.global_position.x, node.global_position.z), origin_xz, scale_px, right, fwd)
+						if forager:
+							draw_arc(cp, 4.5, 0.0, TAU, 14, Color("#7dd1c4"), 1.2, true)
+						draw_circle(cp, 2.8 if forager else 2.4, Color("#7dd1c4"))
 
 			# Nearby wild animals
 			for wpt: Vector2 in data.get("wildlife", []):
-				draw_circle(_to_map(wpt, origin_xz, scale_px), 1.8, Color("#c7ac73"))
+				draw_circle(_to_map(wpt, origin_xz, scale_px, right, fwd), 1.8, Color("#c7ac73"))
+
+			# Rescuable animals & Detective clues (highlighted by Owl recon or close proximity)
+			var owl_recon: bool = session.roster != null and session.roster.owl_scout_timer > 0.0
+			for rinfo in data.get("rescues", []):
+				var rpos: Vector2 = rinfo.pos
+				var rp := _to_map(rpos, origin_xz, scale_px, right, fwd)
+				if rinfo.rescued:
+					draw_circle(rp, 2.4, Color("#83c987"))
+				elif owl_recon or rpos.distance_to(origin_xz) < 75.0:
+					draw_arc(rp, 4.2, 0.0, TAU, 16, AMBER, 1.5, true)
+					draw_circle(rp, 1.8, AMBER)
+			if session.investigation != null:
+				for cinfo in data.get("clues", []):
+					var cid: String = str(cinfo.id)
+					if not bool(session.investigation.clues.get(cid, {}).get("found", false)):
+						var cpos: Vector2 = cinfo.pos
+						if owl_recon or cpos.distance_to(origin_xz) < 42.0:
+							var cp := _to_map(cpos, origin_xz, scale_px, right, fwd)
+							draw_colored_polygon(PackedVector2Array([cp + Vector2(0, -3.5), cp + Vector2(3.5, 0), cp + Vector2(0, 3.5), cp + Vector2(-3.5, 0)]), Color("#b388ff"))
 
 			# Electric poles: yellow dot for working, red-orange x for broken
 			for pole in data.get("poles", []):
-				var pp := _to_map(pole.pos, origin_xz, scale_px)
+				var pp := _to_map(pole.pos, origin_xz, scale_px, right, fwd)
 				if pole.broken:
 					draw_line(pp + Vector2(-2.2, -2.2), pp + Vector2(2.2, 2.2), Color("#e65c4a"), 1.3)
 					draw_line(pp + Vector2(2.2, -2.2), pp + Vector2(-2.2, 2.2), Color("#e65c4a"), 1.3)
@@ -295,34 +454,45 @@ class MinimapView extends Control:
 
 			# Roadblocks
 			for blk: Vector2 in data.get("blockades", []):
-				var bp := _to_map(blk, origin_xz, scale_px)
+				var bp := _to_map(blk, origin_xz, scale_px, right, fwd)
 				draw_rect(Rect2(bp - Vector2(3.5, 3.5), Vector2(7, 7)), Color(0.12, 0.04, 0.04, 0.85))
 				draw_line(bp + Vector2(-3.0, -3.0), bp + Vector2(3.0, 3.0), Color("#ff5b4a"), 1.8)
 				draw_line(bp + Vector2(3.0, -3.0), bp + Vector2(-3.0, 3.0), Color("#ff5b4a"), 1.8)
 
+		# Active navigation path leading back to base (Shelter 07 Hatch)
+		_update_base_path(eli_pos)
+		if _base_path.size() >= 2:
+			var mapped := PackedVector2Array()
+			for pt in _base_path:
+				mapped.append(_to_map(pt, origin_xz, scale_px, right, fwd))
+			draw_polyline(mapped, Color(0.04, 0.09, 0.07, 0.85), 3.6, true)
+			draw_polyline(mapped, Color("#6fe3b5"), 1.9, true)
+			var base_pt := mapped[mapped.size() - 1]
+			draw_circle(base_pt, 3.8, Color("#6fe3b5"))
+			draw_circle(base_pt, 1.8, INK)
+
 		# Vehicle
 		if is_instance_valid(session.cruiser):
-			var vp := _to_map(Vector2(session.cruiser.global_position.x, session.cruiser.global_position.z), origin_xz, scale_px)
+			var vp := _to_map(Vector2(session.cruiser.global_position.x, session.cruiser.global_position.z), origin_xz, scale_px, right, fwd)
 			draw_rect(Rect2(vp - Vector2(2.8, 2.8), Vector2(5.6, 5.6)), Color("#70c7e0"))
 		# Companion dog
 		if is_instance_valid(session.dog) and not session.dog.dead:
-			var dp := _to_map(Vector2(session.dog.global_position.x, session.dog.global_position.z), origin_xz, scale_px)
+			var dp := _to_map(Vector2(session.dog.global_position.x, session.dog.global_position.z), origin_xz, scale_px, right, fwd)
 			draw_circle(dp, 2.3, Color("#9cd47d"))
 		# Nearby zombies
 		for z in session.zombies:
 			if is_instance_valid(z):
-				var zp := _to_map(Vector2(z.global_position.x, z.global_position.z), origin_xz, scale_px)
+				var zp := _to_map(Vector2(z.global_position.x, z.global_position.z), origin_xz, scale_px, right, fwd)
 				draw_circle(zp, 2.0, Color("#e34e44"))
 
-		# Player directional arrow at center
-		var fwd_3d: Vector3 = -session.eli.global_basis.z
-		var fwd := Vector2(fwd_3d.x, fwd_3d.z).normalized()
-		if fwd.length_squared() < 0.01:
-			fwd = Vector2(0, -1)
-		var right := Vector2(-fwd.y, fwd.x)
+		# Player directional arrow at center (always facing up as minimap rotates)
 		var c := size * 0.5
-		draw_colored_polygon(PackedVector2Array([c + fwd * 6.0, c - fwd * 4.0 + right * 4.0, c - fwd * 2.2, c - fwd * 4.0 - right * 4.0]), INK)
+		draw_colored_polygon(PackedVector2Array([c + Vector2(0, -6.0), c + Vector2(4.0, 4.0), c + Vector2(0, 2.2), c + Vector2(-4.0, 4.0)]), INK)
+
+		# North indicator tick on range ring (text-free)
+		var north_dir := Vector2(Vector2(0, -1).dot(right), -Vector2(0, -1).dot(fwd))
+		var np := c + north_dir * (size.x * 0.30)
+		var nr := Vector2(-north_dir.y, north_dir.x)
+		draw_colored_polygon(PackedVector2Array([np + north_dir * 4.5, np - north_dir * 2.5 + nr * 3.0, np - north_dir * 2.5 - nr * 3.0]), AMBER)
 
 		draw_rect(rect, BORDER, false, 1.0)
-		draw_string(ThemeDB.fallback_font, Vector2(size.x * 0.5 - 3.5, 12.0), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, AMBER)
-		draw_string(ThemeDB.fallback_font, Vector2(6.0, size.y - 6.0), "MAP · M  %dm" % int(view_radius), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, MUTED)

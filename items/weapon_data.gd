@@ -7,6 +7,8 @@ extends Resource
 ## Shows the revolver model instead of the pistol on the character.
 @export var uses_revolver_model := false
 @export var uses_sniper_model := false
+@export var uses_crossbow_model := false
+@export var quiet := false
 @export var zoom_fov := 0.0
 @export var zoom_levels: PackedFloat32Array = PackedFloat32Array()
 @export var magazine := 24

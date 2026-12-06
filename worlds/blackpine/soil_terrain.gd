@@ -11,15 +11,16 @@ const TOWER_STAIRS := Vector2(7.4, -26.15)
 
 const PAVED_ROADS := [
 	[Vector2(0.0, -28.1), Vector2(0.0, -68.0)],
-	[Vector2(-126.0, -65.0), Vector2(-60.0, -68.0), Vector2(0.0, -68.0), Vector2(62.0, -70.0), Vector2(126.0, -65.0)],
-	[Vector2(0.0, -68.0), Vector2(-2.0, -112.0), Vector2(-4.0, -182.0)],
+	[Vector2(-396.0, -64.0), Vector2(-225.0, -76.0), Vector2(-126.0, -65.0), Vector2(-60.0, -68.0), Vector2(0.0, -68.0), Vector2(62.0, -70.0), Vector2(126.0, -65.0), Vector2(235.0, -82.0), Vector2(396.0, -66.0)],
+	[Vector2(0.0, -68.0), Vector2(-2.0, -112.0), Vector2(-4.0, -182.0), Vector2(-14.0, -340.0), Vector2(8.0, -576.0)],
+	[Vector2(-396.0, -320.0), Vector2(-175.0, -346.0), Vector2(-14.0, -340.0), Vector2(178.0, -330.0), Vector2(396.0, -355.0)],
 ]
 
 const SOIL_ROADS := [
-	[Vector2(-58.0, -68.0), Vector2(-72.0, -34.0), Vector2(-66.0, 6.0), Vector2(-106.0, 18.0)],
-	[Vector2(54.0, -69.5), Vector2(72.0, -40.0), Vector2(66.0, -10.0), Vector2(102.0, 16.0)],
-	[Vector2(-46.0, -68.0), Vector2(-64.0, -116.0), Vector2(-104.0, -152.0)],
-	[Vector2(30.0, -69.0), Vector2(24.0, -96.0), Vector2(54.0, -134.0), Vector2(96.0, -156.0)],
+	[Vector2(-58.0, -68.0), Vector2(-72.0, -34.0), Vector2(-66.0, 6.0), Vector2(-135.0, 36.0), Vector2(-285.0, 44.0), Vector2(-362.0, -18.0), Vector2(-342.0, -190.0), Vector2(-225.0, -212.0)],
+	[Vector2(54.0, -69.5), Vector2(72.0, -40.0), Vector2(66.0, -10.0), Vector2(148.0, 24.0), Vector2(292.0, 34.0), Vector2(358.0, -182.0), Vector2(228.0, -206.0)],
+	[Vector2(-46.0, -68.0), Vector2(-64.0, -116.0), Vector2(-104.0, -152.0), Vector2(-168.0, -230.0), Vector2(-296.0, -262.0), Vector2(-352.0, -455.0), Vector2(-190.0, -518.0), Vector2(-10.0, -482.0)],
+	[Vector2(30.0, -69.0), Vector2(24.0, -96.0), Vector2(54.0, -134.0), Vector2(130.0, -205.0), Vector2(256.0, -252.0), Vector2(342.0, -445.0), Vector2(195.0, -525.0), Vector2(12.0, -490.0)],
 ]
 
 static func _hash2(ix: float, iz: float) -> float:
@@ -65,7 +66,7 @@ static func elevation(x: float, z: float) -> float:
 	var mid := _noise2(x * 0.38 + 11.3, z * 0.38 - 7.1) * 0.24
 	var fine := _noise2(x * 0.92 - 4.7, z * 0.92 + 19.2) * 0.095
 	var micro := _noise2(x * 1.85 + 2.1, z * 1.85 + 5.9) * 0.036
-	var outer_hills := smoothstep(46.0, 96.0, point.length()) * (_noise2(x * 0.055 + 4.1, z * 0.055 - 2.3) * 0.85 + 0.25)
+	var outer_hills := smoothstep(46.0, 145.0, point.length()) * (_noise2(x * 0.032 + 4.1, z * 0.032 - 2.3) * 2.4 + _noise2(x * 0.08, z * 0.08) * 0.85 + 0.35)
 	var inside_yard := (1.0 - smoothstep(13.0, 19.0, absf(x))) * (1.0 - smoothstep(-28.0, -32.0, z)) * smoothstep(-10.0, -14.0, z)
 	var yard_scale := lerpf(1.0, 0.52, inside_yard)
 	var d_paved := polyline_distance(point, PAVED_ROADS)

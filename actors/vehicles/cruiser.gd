@@ -5,6 +5,10 @@ extends VehicleBody3D
 ## chase/cockpit camera rig for comfortable driving.
 
 signal struck_infected(walker: Node3D, point: Vector3, direction: Vector3, impact_speed: float)
+signal vehicle_destroyed(at: Vector3)
+
+const FIRE_FX := preload("res://core/fire_fx.gd")
+const MAX_HULL_HEALTH := 100.0
 
 @export var model: PackedScene = preload("res://art/vehicles/street-cruiser.glb")
 @export_group("Driving")
@@ -81,6 +85,19 @@ var _camera_dist := ORBIT_LENGTH
 var _mouse_idle := 0.0
 var _cockpit_look := Vector2.ZERO
 var _cockpit_pitch_smooth := 0.0
+var hull_health := MAX_HULL_HEALTH
+var burning := false
+var destroyed := false
+var burn_time := 0.0
+var fire_exposure := 0.0
+var _in_fire := false
+var _fire_fx: GPUParticles3D
+var _smoke_fx: GPUParticles3D
+var _fire_light: OmniLight3D
+var _fire_source: Node3D
+var _wreck_burn_timer := 0.0
+var _hull_mats: Array[StandardMaterial3D] = []
+var _hit_audio_cd := 0.0
 
 func _ready() -> void:
 	collision_layer = Layers.VEHICLE | Layers.WORLD
@@ -116,6 +133,14 @@ func _ready() -> void:
 	var exterior := model.instantiate()
 	visual.add_child(exterior)
 	add_child(visual)
+	_collect_hull_materials(exterior)
+	_fire_source = Node3D.new()
+	_fire_source.name = "VehicleFireSource"
+	_fire_source.position = Vector3(0.0, 0.9, -0.4)
+	_fire_source.add_to_group("fire_sources")
+	_fire_source.set_meta("fire_radius", 2.35)
+	_fire_source.set_meta("fire_active", false)
+	add_child(_fire_source)
 	for wheel_name in WHEEL_NAMES:
 		var mesh_wheel := exterior.find_child(wheel_name, true, false) as Node3D
 		wheels.append(mesh_wheel)
@@ -181,7 +206,9 @@ func _physics_process(delta: float) -> void:
 	wheel_roll = wrapf(wheel_roll - distance / wheel_radius, -PI, PI)
 	_update_wheels(delta)
 	_stabilize_chassis()
-	if not occupied:
+	_hit_audio_cd = maxf(0.0, _hit_audio_cd - delta)
+	_update_fire_and_health(delta)
+	if destroyed or not occupied:
 		engine_force = 0.0
 		brake = minf(parking_brake, absf(speed) * 18.0) if absf(speed) > 0.03 else 2.5
 		if _clock > 0.8 and linear_velocity.length_squared() < 0.16 and angular_velocity.length_squared() < 0.04:
@@ -189,8 +216,36 @@ func _physics_process(delta: float) -> void:
 			angular_velocity = Vector3.ZERO
 			sleeping = true
 	_clock += delta
-	_push_infected()
-	_ride_over_bodies(delta)
+	if not destroyed:
+		_push_infected()
+		_ride_over_bodies(delta)
+		_check_small_trees()
+
+
+func _check_small_trees() -> void:
+	var flat_vel := Vector3(linear_velocity.x, 0.0, linear_velocity.z)
+	if flat_vel.length_squared() < 0.36:
+		return
+	var session: Node = get_parent()
+	if session == null:
+		return
+	var world: Variant = session.get("world")
+	if world == null or not world.has_method("knock_down_small_trees"):
+		return
+	var hits: int = world.knock_down_small_trees(
+		global_transform,
+		Vector2(HULL_SIZE.x * 0.5, HULL_SIZE.z * 0.5),
+		flat_vel
+	)
+	if hits <= 0:
+		return
+	linear_velocity.x *= pow(0.88, hits)
+	linear_velocity.z *= pow(0.88, hits)
+	apply_torque_impulse(global_basis.x * (-180.0 * minf(float(hits), 3.0)))
+	if bump_sound != null and _hit_audio_cd <= 0.0:
+		bump_sound.pitch_scale = randf_range(0.85, 1.05)
+		bump_sound.play()
+		_hit_audio_cd = 0.16
 
 func _process(delta: float) -> void:
 	if not occupied:
@@ -335,11 +390,19 @@ func drive(delta: float, steering_input: float, throttle: float, braking: bool) 
 func _push_infected() -> void:
 	var half := HULL_SIZE * 0.5
 	var flat_velocity := Vector3(linear_velocity.x, 0.0, linear_velocity.z)
+	var car_speed := flat_velocity.length()
 	var pushing := 0
 	for body in bumper.get_overlapping_bodies():
+		if body is WildAnimal:
+			(body as WildAnimal).startle_from(global_position, 22.0)
+			continue
 		var walker := body as Enemy
 		if walker == null or not walker.is_in_group("wanderers") or walker.down_time > 0.0:
 			continue
+		if burning:
+			walker.ignite(5.5, true)
+		if walker.burn_time > 0.0:
+			ignite(5.5, true)
 		# Outward normal from the nearest point on the hull's footprint to the infected.
 		var local := to_local(walker.global_position)
 		var nearest := Vector3(clampf(local.x, -half.x, half.x), 0.0, clampf(local.z, -half.z, half.z))
@@ -357,11 +420,11 @@ func _push_infected() -> void:
 				_struck_until[walker.get_instance_id()] = _clock + 0.5
 				struck_infected.emit(walker, walker.global_position + Vector3.UP * 0.9, flat_velocity.normalized(), maxf(closing, knockdown_speed))
 			continue
-		# Slide them off toward the side they are already on, like being shouldered by a bumper.
-		var side := global_basis.x * signf(local.x if absf(local.x) > 0.05 else 1.0)
-		side.y = 0.0
-		walker.shove(normal * maxf(closing, min_shove_speed) * 1.15 + side.normalized() * 0.35)
-		if closing > 0.0:
+		# Only push zombies aside when actually driving; stationary vehicles let zombies stay in contact and attack.
+		if car_speed > 0.65 and closing > 0.25:
+			var side := global_basis.x * signf(local.x if absf(local.x) > 0.05 else 1.0)
+			side.y = 0.0
+			walker.shove(normal * maxf(closing, min_shove_speed) * 1.15 + side.normalized() * 0.35)
 			pushing += 1
 	if pushing > 0 and flat_velocity.length() > 0.15:
 		var cap := push_resistance_cap * 4.0 * engine_power
@@ -438,9 +501,24 @@ func respawn() -> void:
 	global_transform = spawn_transform
 	linear_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO
+	hull_health = MAX_HULL_HEALTH
+	burning = false
+	destroyed = false
+	burn_time = 0.0
+	fire_exposure = 0.0
+	if _fire_fx != null:
+		_fire_fx.emitting = false
+	if _smoke_fx != null:
+		_smoke_fx.emitting = false
+	if _fire_light != null:
+		_fire_light.visible = false
+	if _fire_source != null:
+		_fire_source.set_meta("fire_active", false)
 	reset_physics_interpolation()
 
 func set_occupied(value: bool) -> void:
+	if destroyed and value:
+		return
 	occupied = value
 	sleeping = false
 	steering_pose = 0.0
@@ -486,6 +564,16 @@ func _update_wheels(delta: float) -> void:
 func door_position() -> Vector3:
 	return to_global(DOOR)
 
+func closest_entry_point(from: Vector3) -> Vector3:
+	var local := to_local(from)
+	var half := HULL_SIZE * 0.5
+	var clamped := Vector3(
+		clampf(local.x, -half.x - 0.15, half.x + 0.15),
+		clampf(local.y, 0.35, 1.35),
+		clampf(local.z, -half.z - 0.15, half.z + 0.15)
+	)
+	return to_global(clamped)
+
 func seat_position() -> Vector3:
 	return to_global(SEAT)
 
@@ -513,6 +601,136 @@ func exit_position(body: CollisionShape3D, player_rid: RID) -> Vector3:
 		if get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty():
 			return candidate
 	return Vector3.INF
+
+func _collect_hull_materials(node: Node) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for i in range(mi.mesh.get_surface_count()):
+				var mat := mi.get_surface_override_material(i) as StandardMaterial3D
+				if mat == null:
+					var src := mi.mesh.surface_get_material(i) as StandardMaterial3D
+					if src != null:
+						mat = src.duplicate() as StandardMaterial3D
+						mi.set_surface_override_material(i, mat)
+				if mat != null:
+					_hull_mats.append(mat)
+	for child in node.get_children():
+		_collect_hull_materials(child)
+
+func _ensure_fire_fx() -> void:
+	if _fire_fx == null:
+		_fire_fx = FIRE_FX.make_flame_particles(0.70, 26, Vector2(0.72, 0.95), 1.9)
+		_fire_fx.position = Vector3(0.0, 1.05, -1.05)
+		_fire_fx.emitting = false
+		visual.add_child(_fire_fx)
+	if _smoke_fx == null:
+		_smoke_fx = FIRE_FX.make_smoke_particles(0.65, 18, Vector2(1.25, 1.25))
+		_smoke_fx.position = Vector3(0.0, 1.25, -1.10)
+		_smoke_fx.emitting = false
+		visual.add_child(_smoke_fx)
+	if _fire_light == null:
+		_fire_light = OmniLight3D.new()
+		_fire_light.position = Vector3(0.0, 1.55, -1.05)
+		_fire_light.light_color = Color("#ff7e29")
+		_fire_light.light_energy = 2.6
+		_fire_light.omni_range = 10.5
+		_fire_light.visible = false
+		visual.add_child(_fire_light)
+
+func ignite(duration := 6.5, in_source := false) -> void:
+	if destroyed:
+		return
+	burning = true
+	burn_time = maxf(burn_time, duration)
+	if in_source:
+		_in_fire = true
+	_ensure_fire_fx()
+	_fire_fx.emitting = true
+	_smoke_fx.emitting = true
+	_fire_light.visible = true
+	if _fire_source != null:
+		_fire_source.set_meta("fire_active", true)
+
+func take_damage(amount: float, from_fire := false) -> void:
+	if destroyed or amount <= 0.0:
+		return
+	hull_health = maxf(0.0, hull_health - amount)
+	if not from_fire and bump_sound != null and _hit_audio_cd <= 0.0:
+		_hit_audio_cd = 0.28
+		bump_sound.global_position = global_position + Vector3.UP * 0.8
+		bump_sound.pitch_scale = randf_range(0.75, 1.02)
+		bump_sound.play()
+	if hull_health <= 45.0:
+		_ensure_fire_fx()
+		_smoke_fx.emitting = true
+	if hull_health <= 20.0 and not burning:
+		ignite(8.0, false)
+	if hull_health <= 0.0:
+		_destroy()
+
+func _update_fire_and_health(delta: float) -> void:
+	if destroyed:
+		if _wreck_burn_timer > 0.0:
+			_wreck_burn_timer = maxf(0.0, _wreck_burn_timer - delta)
+			if _fire_light != null:
+				_fire_light.light_energy = 2.4 + 0.8 * sin(_clock * 11.0)
+			if _wreck_burn_timer <= 0.0:
+				burning = false
+				if _fire_fx != null:
+					_fire_fx.emitting = false
+				if _fire_light != null:
+					_fire_light.visible = false
+				if _fire_source != null:
+					_fire_source.set_meta("fire_active", false)
+		return
+	if FIRE_FX.in_fire_source(self, 1.45, self):
+		ignite(6.5, true)
+	if burning:
+		fire_exposure += delta * (1.8 if _in_fire else 1.0)
+		burn_time = maxf(0.0, burn_time - delta)
+		if _fire_light != null:
+			_fire_light.light_energy = 2.4 + 0.8 * sin(_clock * 11.0)
+		var dps := (10.0 if _in_fire else 3.8) + fire_exposure * (3.5 if _in_fire else 1.4)
+		take_damage(dps * delta, true)
+		if not destroyed and burn_time <= 0.0 and hull_health > 20.0:
+			burning = false
+			if _fire_fx != null:
+				_fire_fx.emitting = false
+			if _fire_light != null:
+				_fire_light.visible = false
+			if _fire_source != null:
+				_fire_source.set_meta("fire_active", false)
+	else:
+		fire_exposure = maxf(0.0, fire_exposure - delta * 0.4)
+	_in_fire = false
+
+func _destroy() -> void:
+	if destroyed:
+		return
+	destroyed = true
+	burning = true
+	_wreck_burn_timer = 16.0
+	engine_force = 0.0
+	brake = parking_brake
+	for lamp in headlamps:
+		lamp.visible = false
+	dash_light.visible = false
+	if engine != null:
+		engine.stop()
+	if bump_sound != null:
+		bump_sound.global_position = global_position
+		bump_sound.pitch_scale = 0.62
+		bump_sound.play()
+	_ensure_fire_fx()
+	_fire_fx.emitting = true
+	_smoke_fx.emitting = true
+	_fire_light.visible = true
+	if _fire_source != null:
+		_fire_source.set_meta("fire_active", true)
+	for mat in _hull_mats:
+		mat.albedo_color = mat.albedo_color.darkened(0.68)
+	vehicle_destroyed.emit(global_position)
 
 func _ground_below(at: Vector3) -> Dictionary:
 	var ray := PhysicsRayQueryParameters3D.create(at + Vector3.UP * 1.7, at - Vector3.UP * 2.0, Layers.WORLD, [get_rid()])

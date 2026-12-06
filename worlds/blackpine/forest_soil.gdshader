@@ -26,10 +26,8 @@ float value_noise(vec2 p) {
 }
 
 float fbm2(vec2 p) {
-	float v = 0.0;
-	v += value_noise(p) * 0.62;
-	v += value_noise(p * 2.13 + vec2(7.4, 3.1)) * 0.26;
-	v += value_noise(p * 4.41 - vec2(5.2, 9.8)) * 0.12;
+	float v = value_noise(p) * 0.68;
+	v += value_noise(p * 2.17 + vec2(7.4, 3.1)) * 0.32;
 	return v;
 }
 
@@ -70,12 +68,7 @@ void fragment() {
 	// Crisp normal relief for soil and needles.
 	vec3 n_a = texture(ground_normal, uv_litter_a).rgb;
 	vec3 n_b = texture(ground_normal, uv_soil_b).rgb;
-	float e = 0.0045;
-	float h0 = dot(dirt_a, vec3(0.3, 0.5, 0.2));
-	float hx = dot(texture(earth_map, uv_soil_a + vec2(e, 0.0)).rgb, vec3(0.3, 0.5, 0.2));
-	float hy = dot(texture(earth_map, uv_soil_a + vec2(0.0, e)).rgb, vec3(0.3, 0.5, 0.2));
-	vec3 dirt_norm = normalize(vec3((h0 - hx) * 4.2, (h0 - hy) * 4.2, 1.0)) * 0.5 + 0.5;
-	vec3 soil_norm = normalize(mix(mix(n_a, n_b, 0.42), dirt_norm, 0.48) * 2.0 - 1.0) * 0.5 + 0.5;
+	vec3 soil_norm = mix(n_a, n_b, 0.42);
 
 	// Paved asphalt highway (COLOR.b) with crushed gravel shoulders and weathered dashed centerline.
 	float road_mask = COLOR.b;
@@ -96,10 +89,10 @@ void fragment() {
 	float final_rough = mix(mix(0.92, 0.34, soil_wetness), mix(0.58, 0.22, road_puddle), asphalt_mask);
 	float final_spec = mix(mix(0.18, 0.56, soil_wetness), mix(0.42, 0.72, road_puddle), asphalt_mask);
 
-	// Far outer horizon fog fade matching expanded territory bounds.
-	float edge_x = smoothstep(122.0, 188.0, abs(UV.x));
-	float edge_n = smoothstep(-178.0, -238.0, UV.y);
-	float edge_s = smoothstep(26.0, 86.0, UV.y);
+	// Far outer horizon fog fade matching 10x expanded territory bounds.
+	float edge_x = smoothstep(392.0, 510.0, abs(UV.x));
+	float edge_n = smoothstep(-572.0, -690.0, UV.y);
+	float edge_s = smoothstep(82.0, 200.0, UV.y);
 	float edge_fade = clamp(max(edge_x, max(edge_n, edge_s)), 0.0, 1.0);
 
 	ALBEDO = mix(surface_albedo, edge_fog_color, edge_fade * 0.92);

@@ -143,3 +143,15 @@ position = Vector3(9.7, 3.42, -20.5)
 script = ExtResource("5")
 id = &"array"
 display_name = "Solar array"
+
+[node name="Workbench" type="Marker3D" parent="Stations"]
+position = Vector3(4.8, -0.82, 13.7)
+script = ExtResource("5")
+id = &"workbench"
+display_name = "Workshop workbench"
+
+[node name="SanctuaryBowl" type="Marker3D" parent="Stations"]
+position = Vector3(-5.8, 3.37, -15.5)
+script = ExtResource("5")
+id = &"sanctuary_bowl"
+display_name = "Sanctuary care bowl"

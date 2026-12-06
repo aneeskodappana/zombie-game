@@ -7,6 +7,7 @@ extends RefCounted
 
 var config: SurvivalConfig
 var survivor  ## Needs `equipped` and `torch` properties (the player).
+var medic_bonus := 1.0
 var daylight_solar := true
 var ammo_capacity := 24
 var reload_seconds := 3.2
@@ -209,14 +210,15 @@ func interact(id: String) -> void:
 			if meals > 0 and water >= 2:
 				meals -= 1
 				water -= 2
-				energy = minf(100, energy + 27)
-				health = minf(100, health + 12)
+				energy = minf(100, energy + 27 * medic_bonus)
+				health = minf(100, health + 12 * medic_bonus)
 				say("You ate a hot meal and recovered energy.")
 			else:
 				say("Cooking takes one meal and two liters of water.")
 		"bed":
 			advance_clock(180)
-			energy = minf(100, energy + 33 + fitness)
+			energy = minf(100, energy + (33 + fitness) * medic_bonus)
+			health = minf(100, health + 8 * medic_bonus)
 			say("Three hours of sleep restored your energy.")
 		"wash":
 			if hygiene >= 90:

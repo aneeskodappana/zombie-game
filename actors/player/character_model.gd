@@ -1,6 +1,7 @@
 extends Node3D
 
 const LARA := preload("res://art/characters/lara-croft.glb")
+const MESH_OPT := preload("res://core/mesh_opt.gd")
 const MOTION := preload("res://actors/shared/human_motion.gd")
 const SIDEARM := preload("res://art/sidearm/sidearm.gltf")
 const REVOLVER := preload("res://art/sidearm/rustworn-revolver.glb")
@@ -28,16 +29,19 @@ var flash: OmniLight3D
 var pistol_prop: Node3D
 var revolver_prop: Node3D
 var sniper_prop: Node3D
+var crossbow_prop: Node3D
 var holster: Node3D
 var holstered_revolver: Node3D
 var leg_socket_offset := Transform3D.IDENTITY
 var hip_offset := Vector3.ZERO
 var revolver_selected := false
 var sniper_selected := false
+var crossbow_selected := false
 
 func build(parent: Node3D, character: PackedScene = LARA, gait: GaitStyle = null) -> void:
 	parent.add_child(self)
 	motion.create(character, self)
+	MESH_OPT.simplify_scene_meshes(self, 22000)
 	if gait != null:
 		# Measures the clips' real stride speeds and adds the style layer.
 		motion.calibrate(gait)
@@ -56,6 +60,8 @@ func build(parent: Node3D, character: PackedScene = LARA, gait: GaitStyle = null
 	revolver_prop.hide()
 	sniper_prop = _sniper(sidearm)
 	sniper_prop.hide()
+	crossbow_prop = _crossbow(sidearm)
+	crossbow_prop.hide()
 	_build_leg_holster()
 	barrel = Marker3D.new()
 	barrel.name = "Muzzle"
@@ -83,6 +89,54 @@ func _sniper(mount: Node3D) -> Node3D:
 	prop.name = "TacticalSniper"
 	var prop_basis := SNIPER_AXES.scaled_local(Vector3.ONE * SNIPER_SCALE)
 	prop.transform = Transform3D(prop_basis, -(prop_basis * SNIPER_GRIP))
+	mount.add_child(prop)
+	return prop
+
+func _crossbow(mount: Node3D) -> Node3D:
+	var prop := Node3D.new()
+	prop.name = "HuntingCrossbow"
+	var wood_mat := StandardMaterial3D.new()
+	wood_mat.albedo_color = Color("#5d402c")
+	wood_mat.roughness = 0.85
+	var steel_mat := StandardMaterial3D.new()
+	steel_mat.albedo_color = Color("#3e4347")
+	steel_mat.metallic = 0.65
+	steel_mat.roughness = 0.42
+	var string_mat := StandardMaterial3D.new()
+	string_mat.albedo_color = Color("#d8d1be")
+	# Stock & rail oriented along -Z forward in hand space (PROP_AXES rotates +X -> -Z)
+	var stock := MeshInstance3D.new()
+	var stock_box := BoxMesh.new()
+	stock_box.size = Vector3(0.055, 0.065, 0.54)
+	stock.mesh = stock_box
+	stock.material_override = wood_mat
+	stock.position = Vector3(0.0, 0.01, -0.18)
+	prop.add_child(stock)
+	var rail := MeshInstance3D.new()
+	var rail_box := BoxMesh.new()
+	rail_box.size = Vector3(0.035, 0.025, 0.46)
+	rail.mesh = rail_box
+	rail.material_override = steel_mat
+	rail.position = Vector3(0.0, 0.05, -0.26)
+	prop.add_child(rail)
+	# Prod / bow limbs
+	for side in [-1.0, 1.0]:
+		var limb := MeshInstance3D.new()
+		var limb_box := BoxMesh.new()
+		limb_box.size = Vector3(0.28, 0.022, 0.036)
+		limb.mesh = limb_box
+		limb.material_override = steel_mat
+		limb.position = Vector3(side * 0.14, 0.045, -0.44)
+		limb.rotation.y = side * -0.34
+		prop.add_child(limb)
+		var cord := MeshInstance3D.new()
+		var cord_box := BoxMesh.new()
+		cord_box.size = Vector3(0.27, 0.008, 0.008)
+		cord.mesh = cord_box
+		cord.material_override = string_mat
+		cord.position = Vector3(side * 0.13, 0.048, -0.33)
+		cord.rotation.y = side * 0.46
+		prop.add_child(cord)
 	mount.add_child(prop)
 	return prop
 
@@ -130,14 +184,18 @@ func _holster_piece(mesh: PrimitiveMesh, at: Vector3, finish: Material) -> void:
 func use_revolver(selected: bool) -> void:
 	use_weapon_kind(selected, false)
 
-func use_weapon_kind(revolver: bool, sniper := false) -> void:
-	revolver_selected = revolver and not sniper
-	sniper_selected = sniper
-	pistol_prop.visible = not revolver_selected and not sniper_selected
+func use_weapon_kind(revolver: bool, sniper := false, crossbow := false) -> void:
+	revolver_selected = revolver and not sniper and not crossbow
+	sniper_selected = sniper and not crossbow
+	crossbow_selected = crossbow
+	pistol_prop.visible = not revolver_selected and not sniper_selected and not crossbow_selected
 	revolver_prop.visible = revolver_selected
 	sniper_prop.visible = sniper_selected
+	crossbow_prop.visible = crossbow_selected
 	holstered_revolver.visible = not revolver_selected
-	if sniper_selected:
+	if crossbow_selected:
+		barrel.position = Vector3(0.0, 0.055, -0.50)
+	elif sniper_selected:
 		barrel.position = SNIPER_AXES * ((SNIPER_MUZZLE - SNIPER_GRIP) * SNIPER_SCALE)
 	elif revolver_selected:
 		barrel.position = REVOLVER_AXES * ((REVOLVER_MUZZLE - REVOLVER_GRIP) * REVOLVER_SCALE)
@@ -167,8 +225,8 @@ func animate(delta: float, speed: float, running: bool, aiming: bool, equipped: 
 		motion.align_hand("R", global_basis.orthonormalized() * pose * PALM_AXES.inverse(), motion.aim_weight)
 	sidearm.global_transform = motion.palm_socket(PALM_OFFSET, PALM_AXES)
 	if motion.aim_weight > 0.0:
-		var support := Vector3(-0.025, -0.022, -0.26) if (sniper_selected and not loading) \
+		var support := Vector3(-0.025, -0.022, -0.26) if ((sniper_selected or crossbow_selected) and not loading) \
 			else (Vector3(-0.047, -0.054, 0.071) if not loading else Vector3(-0.055, -0.078, 0.078))
 		motion.support_left_hand(sidearm.to_global(support))
 		motion.align_hand("L", sidearm.global_basis * SUPPORT_AXES, motion.aim_weight)
-	flash.visible = recoil > 0.72
+	flash.visible = recoil > 0.72 and not crossbow_selected

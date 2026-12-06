@@ -1,10 +1,21 @@
 class_name Crow
 extends Node3D
-## Forest crow: either perched on poles/fences/deadwoods or soaring in circles overhead.
-## Startles and bursts into flapping flight when players, cars, or gunshots disturb it, and can be shot.
+## Photorealistic 3D forest birds (crows, eagles, owls): perched on utility poles/fences/roadblocks
+## or soaring over the Blackpine ridge; startle on approach or gunshots and can be shot down.
 
 enum State { PERCHED, TAKING_OFF, FLYING, LANDING, DEAD }
 
+const MESH_OPT := preload("res://core/mesh_opt.gd")
+const BIRD_MODELS := {
+	"crow": {"model": "res://art/animals/crow-real.glb", "scale": 0.92, "yaw": PI},
+	"eagle": {"model": "res://art/animals/eagle-real.glb", "scale": 1.05, "yaw": PI},
+	"owl": {"model": "res://art/animals/owl-real.glb", "scale": 0.92, "yaw": PI},
+}
+
+static var _bird_scene_cache: Dictionary = {}
+static var _caw_clip: AudioStreamWAV
+
+var kind := "crow"
 var state: State = State.PERCHED
 var has_perch := false
 var perch_pos := Vector3.ZERO
@@ -13,40 +24,36 @@ var orbit_radius := 14.0
 var orbit_altitude := 15.0
 var orbit_angle := 0.0
 var orbit_dir := 1.0
-var fly_speed := 7.2
+var fly_speed := 7.6
 var state_timer := 0.0
 var wing_phase := 0.0
 var rng := RandomNumberGenerator.new()
 
 var body_pivot: Node3D
-var head_pivot: Node3D
-var left_wing: Node3D
-var right_wing: Node3D
+var visual: Node3D
 var hit_area: Area3D
 var caw_audio: AudioStreamPlayer3D
 var velocity := Vector3.ZERO
 var dead := false
 
-static var _caw_clip: AudioStreamWAV
-
 func _ready() -> void:
 	rng.randomize()
 	wing_phase = rng.randf() * TAU
 	orbit_dir = 1.0 if rng.randf() > 0.5 else -1.0
-	fly_speed = rng.randf_range(6.4, 8.6)
-	_build_crow_mesh()
+	fly_speed = rng.randf_range(6.8, 9.4)
+	_build_bird_visual()
 
 	hit_area = Area3D.new()
-	hit_area.name = "CrowHitbox"
-	hit_area.collision_layer = Layers.ENEMY
+	hit_area.name = "BirdProtectArea"
+	hit_area.collision_layer = Layers.ANIMAL
 	hit_area.collision_mask = 0
 	hit_area.monitoring = false
 	hit_area.monitorable = false
 	var shape := CollisionShape3D.new()
 	var sphere := SphereShape3D.new()
-	sphere.radius = 0.28
+	sphere.radius = 0.34 if kind == "eagle" else 0.28
 	shape.shape = sphere
-	shape.position.y = 0.14
+	shape.position.y = 0.18
 	hit_area.add_child(shape)
 	add_child(hit_area)
 
@@ -55,9 +62,9 @@ func _ready() -> void:
 			_caw_clip = _make_caw_sample()
 		caw_audio = AudioStreamPlayer3D.new()
 		caw_audio.stream = _caw_clip
-		caw_audio.max_distance = 45.0
-		caw_audio.unit_size = 6.0
-		caw_audio.volume_db = -11.0
+		caw_audio.max_distance = 55.0
+		caw_audio.unit_size = 7.0
+		caw_audio.volume_db = -10.5
 		add_child(caw_audio)
 
 	add_to_group("crows")
@@ -89,14 +96,9 @@ func startle(from_pos: Vector3, radius := 36.0) -> void:
 		orbit_angle = atan2(global_position.z - orbit_center.z, global_position.x - orbit_center.x)
 		_play_caw()
 
-func shoot_down(shot_dir: Vector3) -> void:
-	if dead:
-		return
-	dead = true
-	state = State.DEAD
-	remove_from_group("crows")
-	hit_area.collision_layer = 0
-	velocity = Vector3(shot_dir.x, 0.35, shot_dir.z).normalized() * 3.8
+func shoot_down(_shot_dir: Vector3) -> void:
+	## Birds are protected and cannot be shot down; loud noises only startle them into flight.
+	startle(global_position, 20.0)
 
 func step(delta: float, player_pos: Vector3, car_pos: Vector3, ground_world: World) -> void:
 	if state == State.DEAD:
@@ -116,29 +118,23 @@ func step(delta: float, player_pos: Vector3, car_pos: Vector3, ground_world: Wor
 		if global_position.distance_to(player_pos) < 11.5 or (car_pos != Vector3.INF and global_position.distance_to(car_pos) < 15.5):
 			startle(player_pos if global_position.distance_to(player_pos) < 11.5 else car_pos, 20.0)
 			return
-		# Subtle idle head look & wing tuck.
-		wing_phase += delta * 2.1
-		left_wing.rotation.z = lerpf(left_wing.rotation.z, 0.95, minf(1.0, delta * 8.0))
-		right_wing.rotation.z = lerpf(right_wing.rotation.z, -0.95, minf(1.0, delta * 8.0))
-		body_pivot.rotation.x = lerpf(body_pivot.rotation.x, 0.0, minf(1.0, delta * 8.0))
-		if head_pivot != null:
-			head_pivot.rotation.y = sin(wing_phase * 0.7) * 0.45
-			head_pivot.rotation.x = maxf(0.0, sin(wing_phase * 1.9)) * 0.25
+		wing_phase += delta * 2.0
+		body_pivot.rotation.x = maxf(0.0, sin(wing_phase * 1.6)) * 0.10
+		body_pivot.rotation.y = sin(wing_phase * 0.65) * 0.42
+		body_pivot.rotation.z = lerpf(body_pivot.rotation.z, 0.0, minf(1.0, delta * 8.0))
+		if visual != null:
+			visual.position.y = 0.0
 		return
 
-	# Flight flapping + occasional gliding intervals.
-	wing_phase += delta * (19.0 if state == State.TAKING_OFF else 13.5)
-	var glide := state == State.FLYING and sin(wing_phase * 0.09) > 0.45
-	var flap := 0.12 if glide else sin(wing_phase) * 0.72
-	left_wing.rotation.z = flap
-	right_wing.rotation.z = -flap
-	if head_pivot != null:
-		head_pivot.rotation = Vector3.ZERO
+	wing_phase += delta * (14.5 if state == State.TAKING_OFF else 9.5)
+	if visual != null:
+		visual.position.y = sin(wing_phase) * 0.08
+	body_pivot.rotation.y = 0.0
 
 	if state == State.TAKING_OFF:
 		state_timer -= delta
 		var target := orbit_center + Vector3(cos(orbit_angle) * orbit_radius, orbit_altitude, sin(orbit_angle) * orbit_radius)
-		var to_target := (target - global_position)
+		var to_target := target - global_position
 		if to_target.length() < 2.5 or state_timer <= 0.0:
 			state = State.FLYING
 			state_timer = rng.randf_range(12.0, 22.0)
@@ -146,19 +142,20 @@ func step(delta: float, player_pos: Vector3, car_pos: Vector3, ground_world: Wor
 			var dir := to_target.normalized()
 			global_position += dir * (fly_speed * 1.15) * delta
 			rotation.y = lerp_angle(rotation.y, atan2(-dir.x, -dir.z), minf(1.0, delta * 6.0))
-			body_pivot.rotation.x = clampf(dir.y * 0.65, -0.4, 0.45)
+			body_pivot.rotation.x = clampf(dir.y * 0.55 - 0.35, -0.55, 0.35)
+			body_pivot.rotation.z = orbit_dir * 0.18
 	elif state == State.FLYING:
 		orbit_angle += orbit_dir * (fly_speed / maxf(orbit_radius, 4.0)) * delta
-		var next_pos := orbit_center + Vector3(cos(orbit_angle) * orbit_radius, orbit_altitude + sin(orbit_angle * 2.0) * 1.4, sin(orbit_angle) * orbit_radius)
+		var next_pos := orbit_center + Vector3(cos(orbit_angle) * orbit_radius, orbit_altitude + sin(orbit_angle * 2.0) * 1.6, sin(orbit_angle) * orbit_radius)
 		var delta_vec := next_pos - global_position
 		global_position = next_pos
 		if delta_vec.length_squared() > 0.0001:
 			var dir := delta_vec.normalized()
 			rotation.y = lerp_angle(rotation.y, atan2(-dir.x, -dir.z), minf(1.0, delta * 5.0))
-			body_pivot.rotation.x = 0.0
+			body_pivot.rotation.x = lerpf(body_pivot.rotation.x, -0.32, minf(1.0, delta * 4.0))
+			body_pivot.rotation.z = lerpf(body_pivot.rotation.z, orbit_dir * 0.28, minf(1.0, delta * 4.0))
 		if rng.randf() < delta * 0.08:
 			_play_caw()
-		# Perched birds settle back down once danger is far away.
 		if has_perch:
 			state_timer -= delta
 			if state_timer <= 0.0 and perch_pos.distance_to(player_pos) > 18.0:
@@ -173,85 +170,32 @@ func step(delta: float, player_pos: Vector3, car_pos: Vector3, ground_world: Wor
 		var dir := to_perch.normalized()
 		global_position += dir * fly_speed * delta
 		rotation.y = lerp_angle(rotation.y, atan2(-dir.x, -dir.z), minf(1.0, delta * 6.0))
-		body_pivot.rotation.x = clampf(dir.y * 0.5, -0.45, 0.25)
+		body_pivot.rotation.x = clampf(dir.y * 0.45, -0.45, 0.25)
+		body_pivot.rotation.z = lerpf(body_pivot.rotation.z, 0.0, minf(1.0, delta * 6.0))
 
-func _build_crow_mesh() -> void:
-	var feather := StandardMaterial3D.new()
-	feather.albedo_color = Color("#16181d")
-	feather.roughness = 0.72
-	feather.metallic = 0.08
-	var beak_mat := StandardMaterial3D.new()
-	beak_mat.albedo_color = Color("#2d2f33")
-	beak_mat.roughness = 0.62
-
+func _build_bird_visual() -> void:
 	body_pivot = Node3D.new()
 	add_child(body_pivot)
-
-	var torso := MeshInstance3D.new()
-	var tm := SphereMesh.new()
-	tm.radius = 0.11
-	tm.height = 0.24
-	torso.mesh = tm
-	torso.scale = Vector3(0.85, 0.85, 1.75)
-	torso.position = Vector3(0.0, 0.14, 0.0)
-	torso.material_override = feather
-	body_pivot.add_child(torso)
-
-	var tail := MeshInstance3D.new()
-	var tail_m := BoxMesh.new()
-	tail_m.size = Vector3(0.14, 0.02, 0.22)
-	tail.mesh = tail_m
-	tail.position = Vector3(0.0, 0.11, 0.22)
-	tail.rotation.x = 0.22
-	tail.material_override = feather
-	body_pivot.add_child(tail)
-
-	head_pivot = Node3D.new()
-	head_pivot.position = Vector3(0.0, 0.21, -0.15)
-	body_pivot.add_child(head_pivot)
-
-	var head := MeshInstance3D.new()
-	var hm := SphereMesh.new()
-	hm.radius = 0.072
-	hm.height = 0.14
-	head.mesh = hm
-	head.material_override = feather
-	head_pivot.add_child(head)
-
-	var beak := MeshInstance3D.new()
-	var bm := CylinderMesh.new()
-	bm.top_radius = 0.005
-	bm.bottom_radius = 0.024
-	bm.height = 0.11
-	beak.mesh = bm
-	beak.position = Vector3(0.0, -0.01, -0.095)
-	beak.rotation.x = -PI * 0.5
-	beak.material_override = beak_mat
-	head_pivot.add_child(beak)
-
-	var wing_mesh := BoxMesh.new()
-	wing_mesh.size = Vector3(0.36, 0.018, 0.17)
-	left_wing = Node3D.new()
-	left_wing.position = Vector3(-0.07, 0.17, -0.02)
-	body_pivot.add_child(left_wing)
-	var lw := MeshInstance3D.new()
-	lw.mesh = wing_mesh
-	lw.position = Vector3(-0.18, 0.0, 0.03)
-	lw.material_override = feather
-	left_wing.add_child(lw)
-
-	right_wing = Node3D.new()
-	right_wing.position = Vector3(0.07, 0.17, -0.02)
-	body_pivot.add_child(right_wing)
-	var rw := MeshInstance3D.new()
-	rw.mesh = wing_mesh
-	rw.position = Vector3(0.18, 0.0, 0.03)
-	rw.material_override = feather
-	right_wing.add_child(rw)
+	var cfg: Dictionary = BIRD_MODELS.get(kind, BIRD_MODELS["crow"])
+	var model_path: String = str(cfg.model)
+	if not _bird_scene_cache.has(model_path):
+		_bird_scene_cache[model_path] = load(model_path) as PackedScene
+	var ps: PackedScene = _bird_scene_cache[model_path]
+	if ps != null:
+		visual = ps.instantiate() as Node3D
+		visual.scale = Vector3.ONE * float(cfg.scale)
+		visual.rotation.y = float(cfg.yaw)
+		body_pivot.add_child(visual)
+		for m in visual.find_children("*", "MeshInstance3D", true, false):
+			var mi := m as MeshInstance3D
+			mi.mesh = MESH_OPT.simplify_mesh(mi.mesh, 15000)
+			mi.visibility_range_end = 70.0
+			mi.visibility_range_end_margin = 10.0
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func _play_caw() -> void:
 	if caw_audio != null and not caw_audio.playing:
-		caw_audio.pitch_scale = rng.randf_range(0.88, 1.18)
+		caw_audio.pitch_scale = rng.randf_range(0.86, 1.18) * (0.78 if kind == "eagle" else 1.0)
 		caw_audio.play()
 
 static func _make_caw_sample() -> AudioStreamWAV:
