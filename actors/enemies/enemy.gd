@@ -184,7 +184,7 @@ func hear_sound(at: Vector3, radius: float, duration := 8.5, force_distract := f
 			windup = 0.0
 		_groan()
 
-func step(delta: float, target: Vector3, exposed: bool, noisy: bool, torch: bool, sneaking := false, siege_target := Vector3.INF, vehicle: Node3D = null, sight_multiplier := 1.0, is_night := false) -> bool:
+func step(delta: float, target: Vector3, exposed: bool, noisy: bool, torch: bool, sneaking := false, siege_target := Vector3.INF, vehicle: Node3D = null, sight_multiplier := 1.0, is_night := false, hearing_multiplier := 1.0) -> bool:
 	_update_fire(delta, vehicle)
 	if is_in_group("corpses"):
 		return false
@@ -210,7 +210,7 @@ func step(delta: float, target: Vector3, exposed: bool, noisy: bool, torch: bool
 	var line_exclude: Array[RID] = []
 	if in_vehicle and vehicle is CollisionObject3D:
 		line_exclude.append((vehicle as CollisionObject3D).get_rid())
-	var hearing := data.hearing_sensitivity if data != null else 1.0
+	var hearing := (data.hearing_sensitivity if data != null else 1.0) * hearing_multiplier
 	if exposed and not alert:
 		var sight_range := (SNEAK_SPOT_METERS if sneaking else detected_distance) * sight_multiplier
 		if is_night and not sneaking:
@@ -691,11 +691,21 @@ func _sample_fall() -> void:
 	if creature_visual == null:
 		motion.sample_fall(fall_time)
 		return
-	creature_gait.reset()
 	var progress := smoothstep(0.0, CREATURE_FALL_SECONDS, fall_time)
-	var prone_height := (standing_hitbox.shape as CapsuleShape3D).radius
+	creature_gait.collapse(progress)
+	var style := data.gait_style if data != null else 0
+	var prone_height := 0.34 * body_scale
+	var target_rot := Vector3(progress * PI * 0.48, 0.0, 0.0)
+	if style == 1:
+		# Crawling creature rolls onto its side/chest close to ground.
+		prone_height = 0.24 * body_scale
+		target_rot = Vector3(progress * 0.16, 0.0, progress * PI * 0.47)
+	elif style == 2:
+		# Violet wraith pitches face-down flat along the floor.
+		prone_height = 0.21 * body_scale
+		target_rot = Vector3(-progress * PI * 0.49, 0.0, 0.0)
 	creature_visual.position.y = lerpf(standing_hitbox.position.y, prone_height, progress)
-	creature_visual.rotation = Vector3(_hit_lean * 0.75 * (1.0 - progress), 0, progress * PI * 0.5)
+	creature_visual.rotation = Vector3(_hit_lean * 0.75 * (1.0 - progress), 0.0, 0.0) + target_rot
 	if tongue_mesh != null and tongue_lash_time > 0.0:
 		tongue_lash_time = 0.0
 		_set_tongue_pose(0.0, 0.0)

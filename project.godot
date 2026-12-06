@@ -160,7 +160,7 @@ aim={
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/godot_mcp_toolkit/plugin.cfg")
+enabled=PackedStringArray("res://addons/godot_mcp_toolkit/plugin.cfg", "res://addons/afk_ai/plugin.cfg")
 
 [layer_names]
 

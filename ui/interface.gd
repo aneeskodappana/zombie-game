@@ -2,6 +2,7 @@ extends CanvasLayer
 
 const JOURNAL_OVERLAY := preload("res://ui/journal_overlay.gd")
 const WORKBENCH_OVERLAY := preload("res://ui/workbench_overlay.gd")
+const SAVE_MANAGER := preload("res://core/save_manager.gd")
 
 const MINIMAP_RADII := [68.0, 180.0, 420.0]
 var minimap_zoom_idx := 0
@@ -12,6 +13,9 @@ var minimap_wide := false:
 var _minimap: MinimapView
 var journal_overlay: Control
 var workbench_overlay: Control
+var _travel_btn: Button
+var _load_btn: Button
+var _face_btn: Button
 
 func _ready() -> void:
 	var display := Overlay.new()
@@ -43,6 +47,60 @@ func _ready() -> void:
 	journal_btn.pressed.connect(toggle_journal)
 	$PauseActions.add_child(journal_btn)
 	$PauseActions.move_child(journal_btn, 0)
+
+	var save_btn := Button.new()
+	save_btn.text = "Save [F5]"
+	save_btn.custom_minimum_size = Vector2(104, 40)
+	save_btn.pressed.connect(func() -> void:
+		var s = get_parent()
+		s.rules.say(SAVE_MANAGER.save_game(s))
+		close_modals()
+	)
+	$PauseActions.add_child(save_btn)
+	$PauseActions.move_child(save_btn, 1)
+
+	_load_btn = Button.new()
+	_load_btn.text = "Load [F9]"
+	_load_btn.custom_minimum_size = Vector2(104, 40)
+	_load_btn.pressed.connect(func() -> void:
+		var s = get_parent()
+		s.rules.say(SAVE_MANAGER.load_game(s))
+		close_modals()
+	)
+	$PauseActions.add_child(_load_btn)
+	$PauseActions.move_child(_load_btn, 2)
+
+	_travel_btn = Button.new()
+	_travel_btn.text = "Observatory"
+	_travel_btn.custom_minimum_size = Vector2(120, 40)
+	_travel_btn.pressed.connect(func() -> void:
+		var s = get_parent()
+		var to_obs: bool = str(s.current_world_path).find("observatory") == -1
+		if to_obs:
+			s.switch_world("res://worlds/observatory/observatory.tscn", "Fast-traveled to Mountain Observatory.")
+		else:
+			s.switch_world("res://worlds/blackpine/blackpine.tscn", "Fast-traveled to Blackpine Ridge.")
+		close_modals()
+	)
+	$PauseActions.add_child(_travel_btn)
+	$PauseActions.move_child(_travel_btn, 3)
+
+	_face_btn = Button.new()
+	_face_btn.text = "Face [F12]"
+	_face_btn.custom_minimum_size = Vector2(104, 40)
+	_face_btn.pressed.connect(func() -> void:
+		var s = get_parent()
+		if not s.driving() and not s.down and not s.guide:
+			s.eli.set_face_view(true)
+			s.mouse_released = false
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+			s.fire_pending = false
+	)
+	$PauseActions.add_child(_face_btn)
+	$PauseActions.move_child(_face_btn, 4)
+
+	$PauseActions.offset_left = -430.0
+	$PauseActions.offset_right = 430.0
 	$PauseActions/Restart.pressed.connect(func(): get_tree().reload_current_scene.call_deferred())
 	$PauseActions/Exit.pressed.connect(func(): get_tree().quit())
 
@@ -98,17 +156,36 @@ func close_modals() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_M:
+	if event is InputEventKey and event.pressed and not event.echo:
+		var focus_ctrl := get_viewport().gui_get_focus_owner()
+		if focus_ctrl is LineEdit or focus_ctrl is TextEdit:
+			return
 		var session = get_parent()
-		if not session.down and not session.guide and not is_modal_open():
-			minimap_zoom_idx = (minimap_zoom_idx + 1) % MINIMAP_RADII.size()
-			minimap_wide = minimap_zoom_idx > 0
+		if event.physical_keycode == KEY_M:
+			var bus := AudioServer.get_bus_index(&"Master")
+			if bus >= 0:
+				var muted := not AudioServer.is_bus_mute(bus)
+				AudioServer.set_bus_mute(bus, muted)
+				if session != null and session.rules != null:
+					session.rules.say("Sound muted. Press M to unmute." if muted else "Sound unmuted.")
 			get_viewport().set_input_as_handled()
+		elif event.physical_keycode == KEY_N:
+			if not session.down and not session.guide and not is_modal_open():
+				minimap_zoom_idx = (minimap_zoom_idx + 1) % MINIMAP_RADII.size()
+				minimap_wide = minimap_zoom_idx > 0
+				get_viewport().set_input_as_handled()
 
 func _process(_delta: float) -> void:
 	var session = get_parent()
 	var modal := is_modal_open()
 	$PauseActions.visible = session.mouse_released and not modal and not session.guide and not session.down and not session.eli.face_camera.current
+	if $PauseActions.visible:
+		if _load_btn != null:
+			_load_btn.disabled = not SAVE_MANAGER.has_save()
+		if _travel_btn != null:
+			_travel_btn.text = "Observatory" if str(session.current_world_path).find("observatory") == -1 else "Blackpine"
+		if _face_btn != null:
+			_face_btn.disabled = session.driving()
 	var view_size := get_viewport().get_visible_rect().size
 	_minimap.visible = not modal and not session.guide and not session.down and not session.eli.face_camera.current and view_size.x >= 520.0
 	if _minimap.visible:
@@ -136,6 +213,8 @@ class Overlay extends Control:
 		if w < 300 or not is_instance_valid(session.eli):
 			return
 		if session.eli.face_camera.current:
+			var cname: String = str(session.eli.character_name).to_upper()
+			_center_panel(h - 46, "FACE VIEW (%s) · Move mouse to orbit · Scroll to zoom · X Switch character · F12 / Esc Exit" % cname, 30, INK)
 			return
 		if session.eli.hurt > 0.0:
 			draw_rect(Rect2(Vector2.ZERO, size), Color(0.62, 0.10, 0.063, session.eli.hurt * 0.68))
@@ -167,6 +246,11 @@ class Overlay extends Control:
 
 		if not session.down and w >= 520.0:
 			_draw_survival_hud(w, h)
+			var master_bus := AudioServer.get_bus_index(&"Master")
+			if master_bus >= 0 and AudioServer.is_bus_mute(master_bus):
+				var mute_rect := Rect2(w - 187, 193, 78, 24)
+				_panel(mute_rect)
+				_write(Vector2(mute_rect.position.x + 12, mute_rect.position.y + 16), "MUTED", 11, Color("#ff6b57"))
 			var fps_rect := Rect2(w - 101, 193, 82, 24)
 			_panel(fps_rect)
 			_write(Vector2(fps_rect.position.x + 9, fps_rect.position.y + 16), "FPS", 11, MUTED)
@@ -181,7 +265,8 @@ class Overlay extends Control:
 		var left_w := minf(w - 220.0, 640.0)
 		_panel(Rect2(16, 16, left_w, 60))
 		_write(Vector2(28, 36), "THE LAST GIRL: WILD ESCAPE", 15, AMBER)
-		_write(Vector2(28, 56), "DAY %02d  %s  ·  %s" % [rules.day, rules.clock(), session.phase_countdown()], 11, MUTED)
+		var wx_label: String = session.weather_label() if session.has_method("weather_label") else "CLEAR"
+		_write(Vector2(28, 56), "DAY %02d  %s  ·  %s  ·  %s" % [rules.day, rules.clock(), session.phase_countdown(), wx_label], 11, MUTED)
 
 		var stat_x := 258.0
 		var gap := maxf(68.0, (left_w - 258.0) / 5.0)
@@ -234,7 +319,7 @@ class Overlay extends Control:
 
 		# Compact PC Control Legend
 		_panel(Rect2(16, h - 40, w - 32, 26))
-		_write(Vector2(28, h - 23), "WASD Move · C Sneak · V 1st/3rd · 1-4 Weapons · Q Decoy · F Torch · U UV · P Photo · B Companion · H Dog Stay · J Journal · Tab Map · Esc Pause", 11, MUTED)
+		_write(Vector2(28, h - 23), "WASD Move · C Sneak · 1-4 Guns · Q Decoy · F Torch · U UV · P Photo · B Ally · M Mute · F5/F9 Save/Load · J Journal · F12 Face · Esc Menu", 11, MUTED)
 
 	func _stat(x: float, title: String, value: String, ratio: float, color: Color, gap: float) -> void:
 		_write(Vector2(x, 34), title, 10, MUTED)
@@ -382,24 +467,24 @@ class MinimapView extends Control:
 					var p1 := _to_map(road[i + 1], origin_xz, scale_px, right, fwd)
 					draw_line(p0, p1, Color("#55585c"), 5.0, true)
 					draw_line(p0, p1, Color("#24282e"), 3.2, true)
-			# Bunker footprint & perimeter fence (rotated polygon)
-			var b_poly := PackedVector2Array([
-				_to_map(Vector2(-14.0, -6.5), origin_xz, scale_px, right, fwd),
-				_to_map(Vector2(14.0, -6.5), origin_xz, scale_px, right, fwd),
-				_to_map(Vector2(14.0, 5.5), origin_xz, scale_px, right, fwd),
-				_to_map(Vector2(-14.0, 5.5), origin_xz, scale_px, right, fwd),
-			])
-			draw_colored_polygon(b_poly, Color(0.28, 0.30, 0.27, 0.72))
-			var hw: float = data.get("fence_half_w", 16.65)
-			var fz: float = data.get("fence_line", -28.1)
-			var gw: float = data.get("gate_width", 5.5) * 0.5
-			var fence_col := Color("#9ca7a0")
-			draw_line(_to_map(Vector2(-hw, fz), origin_xz, scale_px, right, fwd), _to_map(Vector2(-gw, fz), origin_xz, scale_px, right, fwd), fence_col, 1.5)
-			draw_line(_to_map(Vector2(gw, fz), origin_xz, scale_px, right, fwd), _to_map(Vector2(hw, fz), origin_xz, scale_px, right, fwd), fence_col, 1.5)
-			draw_line(_to_map(Vector2(-hw, fz), origin_xz, scale_px, right, fwd), _to_map(Vector2(-hw, -7.8), origin_xz, scale_px, right, fwd), fence_col, 1.5)
-			draw_line(_to_map(Vector2(hw, fz), origin_xz, scale_px, right, fwd), _to_map(Vector2(hw, -7.8), origin_xz, scale_px, right, fwd), fence_col, 1.5)
-			var gate_col := Color("#83c987") if data.get("gate_open", false) else AMBER
-			draw_line(_to_map(Vector2(-gw, fz), origin_xz, scale_px, right, fwd), _to_map(Vector2(gw, fz), origin_xz, scale_px, right, fwd), gate_col, 2.0)
+			var hw: float = data.get("fence_half_w", 0.0)
+			if hw > 0.0:
+				var b_poly := PackedVector2Array([
+					_to_map(Vector2(-14.0, -6.5), origin_xz, scale_px, right, fwd),
+					_to_map(Vector2(14.0, -6.5), origin_xz, scale_px, right, fwd),
+					_to_map(Vector2(14.0, 5.5), origin_xz, scale_px, right, fwd),
+					_to_map(Vector2(-14.0, 5.5), origin_xz, scale_px, right, fwd),
+				])
+				draw_colored_polygon(b_poly, Color(0.28, 0.30, 0.27, 0.72))
+				var fz: float = data.get("fence_line", -28.1)
+				var gw: float = data.get("gate_width", 5.5) * 0.5
+				var fence_col := Color("#9ca7a0")
+				draw_line(_to_map(Vector2(-hw, fz), origin_xz, scale_px, right, fwd), _to_map(Vector2(-gw, fz), origin_xz, scale_px, right, fwd), fence_col, 1.5)
+				draw_line(_to_map(Vector2(gw, fz), origin_xz, scale_px, right, fwd), _to_map(Vector2(hw, fz), origin_xz, scale_px, right, fwd), fence_col, 1.5)
+				draw_line(_to_map(Vector2(-hw, fz), origin_xz, scale_px, right, fwd), _to_map(Vector2(-hw, -7.8), origin_xz, scale_px, right, fwd), fence_col, 1.5)
+				draw_line(_to_map(Vector2(hw, fz), origin_xz, scale_px, right, fwd), _to_map(Vector2(hw, -7.8), origin_xz, scale_px, right, fwd), fence_col, 1.5)
+				var gate_col := Color("#83c987") if data.get("gate_open", false) else AMBER
+				draw_line(_to_map(Vector2(-gw, fz), origin_xz, scale_px, right, fwd), _to_map(Vector2(gw, fz), origin_xz, scale_px, right, fwd), gate_col, 2.0)
 
 			# Watchtower & campfire
 			var tw := _to_map(data.get("watchtower", Vector2.ZERO), origin_xz, scale_px, right, fwd)
@@ -475,10 +560,14 @@ class MinimapView extends Control:
 		if is_instance_valid(session.cruiser):
 			var vp := _to_map(Vector2(session.cruiser.global_position.x, session.cruiser.global_position.z), origin_xz, scale_px, right, fwd)
 			draw_rect(Rect2(vp - Vector2(2.8, 2.8), Vector2(5.6, 5.6)), Color("#70c7e0"))
-		# Companion dog
+		# Companion dog & active human ally
 		if is_instance_valid(session.dog) and not session.dog.dead:
 			var dp := _to_map(Vector2(session.dog.global_position.x, session.dog.global_position.z), origin_xz, scale_px, right, fwd)
 			draw_circle(dp, 2.3, Color("#9cd47d"))
+		if is_instance_valid(session.get("ally")):
+			var ally_node: Node3D = session.get("ally") as Node3D
+			var ap := _to_map(Vector2(ally_node.global_position.x, ally_node.global_position.z), origin_xz, scale_px, right, fwd)
+			draw_circle(ap, 2.6, Color("#66d9ff"))
 		# Nearby zombies
 		for z in session.zombies:
 			if is_instance_valid(z):

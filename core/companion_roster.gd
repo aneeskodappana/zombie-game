@@ -4,7 +4,7 @@ extends RefCounted
 ## happiness, energy), sanctuary state, and passive/active companion abilities.
 ## Also stores the chosen human radio ally (Level 3 teammate preview).
 
-const COMPANION_ORDER := ["dog", "fox", "deer", "owl", "shepherd"]
+const COMPANION_ORDER := ["dog", "fox", "deer", "owl", "shepherd", "tiger"]
 
 var animals: Dictionary = {}
 var owl_scout_timer := 0.0
@@ -84,6 +84,19 @@ func _init() -> void:
 			"ability": "Watchful Guardian",
 			"desc": "Extends threat warning range by +8m and steadies Scout in tense encounters.",
 			"location": "Checkpoint ridge",
+		},
+		"tiger": {
+			"id": "tiger",
+			"name": "Raja",
+			"species": "Forest Tiger",
+			"rescued": false,
+			"trust": 24.0,
+			"hunger": 40.0,
+			"happiness": 32.0,
+			"energy": 64.0,
+			"ability": "Apex Presence",
+			"desc": "Intimidates nearby infected (-20% hearing radius) and boosts Scout's warning range by +6m.",
+			"location": "North trapper ridge",
 		},
 	}
 
@@ -167,9 +180,14 @@ func threat_sense_bonus() -> float:
 	var bonus := 0.0
 	if is_rescued("shepherd"):
 		bonus += 8.0
+	if is_rescued("tiger"):
+		bonus += 6.0
 	var dog_trust := float(animals.get("dog", {}).get("trust", 60.0))
 	bonus += (dog_trust - 50.0) * 0.12
 	return maxf(0.0, bonus)
+
+func hearing_deterrent_multiplier() -> float:
+	return 0.80 if is_rescued("tiger") else 1.0
 
 func forager_active() -> bool:
 	return is_rescued("fox")

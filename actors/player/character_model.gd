@@ -1,5 +1,6 @@
 extends Node3D
 
+const ARISSA := preload("res://art/characters/arissa.glb")
 const LARA := preload("res://art/characters/lara-croft.glb")
 const MESH_OPT := preload("res://core/mesh_opt.gd")
 const MOTION := preload("res://actors/shared/human_motion.gd")
@@ -38,14 +39,14 @@ var revolver_selected := false
 var sniper_selected := false
 var crossbow_selected := false
 
-func build(parent: Node3D, character: PackedScene = LARA, gait: GaitStyle = null) -> void:
+func build(parent: Node3D, character: PackedScene = ARISSA, gait: GaitStyle = null) -> void:
 	parent.add_child(self)
 	motion.create(character, self)
 	MESH_OPT.simplify_scene_meshes(self, 22000)
 	if gait != null:
 		# Measures the clips' real stride speeds and adds the style layer.
 		motion.calibrate(gait)
-	elif character == LARA:
+	elif character == LARA or character == ARISSA:
 		motion.walk_cycle_speed = 1.80
 		motion.run_cycle_speed = 4.61
 	hip_offset = to_local(motion.bone_transform("hips", true).origin)

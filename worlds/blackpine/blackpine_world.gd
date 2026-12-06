@@ -97,6 +97,10 @@ var ammo_display: Node3D
 var ammo_collected := false
 var tower_ammo_display: Node3D
 var tower_ammo_collected := false
+var tower_ammo_north_display: Node3D
+var tower_ammo_north_collected := false
+var tower_ammo_mid_display: Node3D
+var tower_ammo_mid_collected := false
 var tower_level1_y := 6.05
 var tower_deck_y := 8.45
 var _roadblocks: Array[Vector2] = []
@@ -1045,13 +1049,16 @@ func _build_forest() -> void:
 				conifer_batches[ckey].append([])
 				conifer_records[ckey].append([])
 			conifer_batches[ckey][pi].append(xform)
-			# Distant 3D conifer silhouette beyond 88m keeps horizon ridges forested.
-			if not proxy_batches.has(fkey):
-				proxy_batches[fkey] = []
-				proxy_records[fkey] = []
+			# Distant 3D conifer silhouette beyond 115m keeps horizon ridges forested with exact chunk match.
+			if not proxy_batches.has(ckey):
+				proxy_batches[ckey] = []
+				proxy_records[ckey] = []
+			while proxy_batches[ckey].size() < conifer_protos.size():
+				proxy_batches[ckey].append([])
+				proxy_records[ckey].append([])
 			var proxy_sf := h / 7.5
-			var proxy_xf := Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(proxy_sf, proxy_sf, proxy_sf)), Vector3(point.x, gy, point.y))
-			proxy_batches[fkey].append(proxy_xf)
+			var proxy_xf := Transform3D((Basis(Vector3.UP, yaw) * lean).scaled(Vector3(proxy_sf, proxy_sf, proxy_sf)), Vector3(point.x, gy, point.y))
+			proxy_batches[ckey][pi].append(proxy_xf)
 			var small_rec = null
 			_real_tree_count += 1
 			if solid:
@@ -1063,7 +1070,7 @@ func _build_forest() -> void:
 					_add_trunk_collider(trunk_body, Vector3(point.x, gy, point.y), tr, h * 0.78)
 				_tree_positions.append(Vector2(point.x, point.y))
 			conifer_records[ckey][pi].append(small_rec)
-			proxy_records[fkey].append(small_rec)
+			proxy_records[ckey][pi].append(small_rec)
 
 	for ckey: Vector2i in conifer_batches:
 		var lists: Array = conifer_batches[ckey]
@@ -1072,11 +1079,15 @@ func _build_forest() -> void:
 			var xfs: Array = lists[pi]
 			if xfs.is_empty():
 				continue
-			_emit_multimesh_chunk(trees, "RealConifer_%d_%d_%d" % [ckey.x, ckey.y, pi], conifer_protos[pi].mesh, xfs, 0.0, 95.0, true, null, rlists[pi], false)
+			_emit_multimesh_chunk(trees, "RealConifer_%d_%d_%d" % [ckey.x, ckey.y, pi], conifer_protos[pi].mesh, xfs, 0.0, 115.0, true, null, rlists[pi], false)
 	for ckey: Vector2i in proxy_batches:
-		var xfs: Array = proxy_batches[ckey]
-		if not xfs.is_empty():
-			_emit_multimesh_chunk(trees, "DistantConifer3D_%d_%d" % [ckey.x, ckey.y], distant_pine, xfs, 88.0, 460.0, false, null, proxy_records[ckey], true)
+		var lists: Array = proxy_batches[ckey]
+		var rlists: Array = proxy_records[ckey]
+		for pi in range(lists.size()):
+			var xfs: Array = lists[pi]
+			if xfs.is_empty():
+				continue
+			_emit_multimesh_chunk(trees, "DistantConifer3D_%d_%d_%d" % [ckey.x, ckey.y, pi], distant_pine, xfs, 115.0, 460.0, false, null, rlists[pi], true)
 	for ckey: Vector2i in variety_batches:
 		var lists: Array = variety_batches[ckey]
 		var rlists: Array = variety_records[ckey]
@@ -1322,7 +1333,7 @@ func _emit_multimesh_chunk(parent: Node3D, node_name: String, mesh: Mesh, xforms
 	mmi.multimesh = mm
 	mmi.visibility_range_begin = vis_begin
 	mmi.visibility_range_end = vis_end
-	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED if vis_begin > 0.0 or vis_end == 115.0 else GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if override_mat != null:
 		mmi.material_override = override_mat
@@ -1486,6 +1497,9 @@ func alert_wildlife(source: Vector3, radius := 36.0) -> void:
 	for c in _crows:
 		if is_instance_valid(c):
 			c.call("startle", source, radius + 8.0)
+
+func get_weather_label() -> String:
+	return "STORM" if storm_intensity > 0.45 else "RAIN"
 
 func get_minimap_data() -> Dictionary:
 	var live_animals: Array[Vector2] = []
@@ -1654,9 +1668,34 @@ func _build_watchtower() -> void:
 	var f2b_bridge := Vector3(WATCHTOWER.x - half + 0.30, tower_deck_y + 0.01, stair_z)
 	_watchtower_stair_run(tower, f2b_start, f2b_top, f2b_bridge, 1.15, 5, false)
 
-	# Watchtower sniper ammo crate tucked in the south-east top deck corner.
-	var crate_at := Vector3(WATCHTOWER.x + half - 0.52, tower_deck_y + 0.08, WATCHTOWER.y + half - 0.52)
-	tower_ammo_display = _ammo_carton(crate_at)
+	# Watchtower ammo stockpiles: stacked crates & cartons on Top Deck and Level 1 deck.
+	var crate_at := Vector3(WATCHTOWER.x + half - 0.56, tower_deck_y + 0.08, WATCHTOWER.y + half - 0.56)
+	tower_ammo_display = _ammo_stockpile(crate_at, 4)
+	var north_crate_at := Vector3(WATCHTOWER.x + half - 0.56, tower_deck_y + 0.08, WATCHTOWER.y - half + 0.56)
+	tower_ammo_north_display = _ammo_stockpile(north_crate_at, 3)
+	var mid_crate_at := Vector3(WATCHTOWER.x + half - 0.58, tower_level1_y + 0.08, WATCHTOWER.y + half - 0.58)
+	tower_ammo_mid_display = _ammo_stockpile(mid_crate_at, 3)
+
+func _ammo_stockpile(at: Vector3, count := 3) -> Node3D:
+	var holder := Node3D.new()
+	holder.position = at
+	add_child(holder)
+	var carton_mat: Material = make_material(Color("#73825c"), preload("res://art/realistic/wood.png"), 4.0)
+	var crate_mat: Material = make_material(Color("#5a4a37"), preload("res://art/realistic/wood.png"), 3.0)
+	box(Vector3(0.0, 0.14, 0.0), Vector3(0.62, 0.28, 0.44), crate_mat, holder)
+	var offsets := [
+		Vector3(-0.14, 0.36, -0.06),
+		Vector3(0.18, 0.36, 0.08),
+		Vector3(0.0, 0.52, 0.0),
+		Vector3(-0.36, 0.08, 0.24),
+	]
+	for i in range(mini(count, offsets.size())):
+		var off: Vector3 = offsets[i]
+		var c := box(off, Vector3(0.36, 0.16, 0.24), carton_mat, holder)
+		c.rotation.y = 0.22 * float(i - 1)
+		box(off + Vector3(0, 0.081, 0), Vector3(0.28, 0.009, 0.16), material.tan, holder)
+		box(off + Vector3(0, 0.091, 0), Vector3(0.20, 0.009, 0.03), material.slate, holder)
+	return holder
 
 func dynamic_points(session) -> Dictionary:
 	var result := {}
@@ -1665,6 +1704,10 @@ func dynamic_points(session) -> Dictionary:
 		result[&"bench_ammo"] = bench.global_position
 	if not tower_ammo_collected and tower_ammo_display != null:
 		result[&"tower_ammo"] = tower_ammo_display.global_position
+	if not tower_ammo_north_collected and tower_ammo_north_display != null:
+		result[&"tower_ammo_north"] = tower_ammo_north_display.global_position
+	if not tower_ammo_mid_collected and tower_ammo_mid_display != null:
+		result[&"tower_ammo_mid"] = tower_ammo_mid_display.global_position
 	for cache_id: StringName in _cache_displays:
 		if not _cache_collected.get(cache_id, false):
 			var node: Node3D = _cache_displays[cache_id]
@@ -1681,6 +1724,7 @@ func dynamic_points(session) -> Dictionary:
 			result[StringName("rescue_" + r.animal_id)] = r.global_position + Vector3.UP * 0.45
 	if session != null and is_instance_valid(session.dog) and not session.dog.dead:
 		result[&"companion_care"] = session.dog.global_position + Vector3.UP * 0.55
+	result[&"travel_observatory"] = Vector3(0.0, surface_height(0.0, -542.0) + 1.0, -542.0)
 	return result
 
 func try_interact(id: StringName, session) -> bool:
@@ -1715,10 +1759,29 @@ func try_interact(id: StringName, session) -> bool:
 		session.rules.say("Thirty spare rounds taken from the workbench.")
 		return true
 	if id == &"tower_ammo":
-		session.rules.reserve += 20
+		session.add_weapon_reserve(0, 30)
+		session.add_weapon_reserve(1, 24)
+		session.add_weapon_reserve(2, 20)
+		session.add_weapon_reserve(3, 15)
 		tower_ammo_collected = true
 		tower_ammo_display.hide()
-		session.rules.say("Twenty spare watchtower rounds packed.")
+		session.rules.say("Watchtower top crate: +30 Sidearm, +24 Revolver, +20 Sniper, +15 Bolts!")
+		return true
+	if id == &"tower_ammo_north":
+		session.add_weapon_reserve(1, 20)
+		session.add_weapon_reserve(2, 24)
+		session.decoys += 2
+		tower_ammo_north_collected = true
+		tower_ammo_north_display.hide()
+		session.rules.say("Watchtower sniper cases: +24 Sniper, +20 Revolver, +2 Decoys!")
+		return true
+	if id == &"tower_ammo_mid":
+		session.add_weapon_reserve(0, 36)
+		session.add_weapon_reserve(1, 24)
+		session.add_weapon_reserve(3, 16)
+		tower_ammo_mid_collected = true
+		tower_ammo_mid_display.hide()
+		session.rules.say("Watchtower lower deck crate: +36 Sidearm, +24 Revolver, +16 Bolts!")
 		return true
 	if id == &"checkpoint_cache":
 		session.rules.reserve += 24
@@ -1751,6 +1814,9 @@ func try_interact(id: StringName, session) -> bool:
 		session.rules.interact("arms")
 		locker_ammo_display.visible = session.rules.locker_spare > 0
 		return true
+	if id == &"travel_observatory":
+		session.switch_world("res://worlds/observatory/observatory.tscn", "Ascended north pass to Mountain Observatory.")
+		return true
 	return false
 
 func prompt_for(id: StringName, session) -> String:
@@ -1776,13 +1842,19 @@ func prompt_for(id: StringName, session) -> String:
 	if id == &"bench_ammo":
 		return "E  Pick up thirty spare rounds"
 	if id == &"tower_ammo":
-		return "E  Pick up twenty watchtower rounds"
+		return "E  Take watchtower top ammo stockpile (all weapons)"
+	if id == &"tower_ammo_north":
+		return "E  Take sniper ammo cases & decoys"
+	if id == &"tower_ammo_mid":
+		return "E  Take lower watchtower ammo crate"
 	if id == &"checkpoint_cache":
 		return "E  Search checkpoint crate"
 	if id == &"logging_cache":
 		return "E  Search logging crate"
 	if id in [&"north_relay_cache", &"west_outpost_cache", &"east_tower_cache"]:
 		return "E  Search outpost supply crate"
+	if id == &"travel_observatory":
+		return "E  Travel north to Mountain Observatory"
 	return ""
 
 ## Leads the player through the opening objectives: sidearm, filter, water, radio.
@@ -2440,41 +2512,41 @@ func _build_electric_network() -> void:
 
 	var chains := [
 		[
-			{"pos": Vector2(4.4, -26.8), "broken": false, "yaw": PI * 0.5, "spark": false},
-			{"pos": Vector2(5.2, -46.0), "broken": false, "yaw": PI * 0.5, "spark": false},
-			{"pos": Vector2(5.2, -63.0), "broken": false, "yaw": PI * 0.5, "spark": false},
-			{"pos": Vector2(3.8, -86.0), "broken": true, "yaw": PI * 0.46, "tilt": Vector2(0.36, 0.18), "spark": true},
-			{"pos": Vector2(2.5, -110.0), "broken": false, "yaw": PI * 0.5, "spark": false},
-			{"pos": Vector2(2.0, -134.0), "broken": true, "yaw": PI * 0.5, "snapped": true, "spark": false},
-			{"pos": Vector2(-5.0, -195.0), "broken": false, "yaw": PI * 0.5, "spark": false},
-			{"pos": Vector2(-8.0, -255.0), "broken": false, "yaw": PI * 0.5, "spark": false},
-			{"pos": Vector2(-10.0, -320.0), "broken": true, "yaw": PI * 0.48, "tilt": Vector2(0.28, -0.22), "spark": true},
-			{"pos": Vector2(-7.0, -395.0), "broken": false, "yaw": PI * 0.5, "spark": false},
-			{"pos": Vector2(1.0, -475.0), "broken": true, "yaw": PI * 0.5, "snapped": true, "spark": false},
+			{"pos": Vector2(4.8, -26.8), "broken": false, "yaw": PI * 0.5, "spark": false},
+			{"pos": Vector2(6.2, -46.0), "broken": false, "yaw": PI * 0.5, "spark": false},
+			{"pos": Vector2(6.2, -62.2), "broken": false, "yaw": PI * 0.5, "spark": false},
+			{"pos": Vector2(5.8, -86.0), "broken": true, "yaw": PI * 0.46, "tilt": Vector2(0.36, 0.18), "spark": true},
+			{"pos": Vector2(4.6, -110.0), "broken": false, "yaw": PI * 0.5, "spark": false},
+			{"pos": Vector2(4.0, -134.0), "broken": true, "yaw": PI * 0.5, "snapped": true, "spark": false},
+			{"pos": Vector2(1.8, -195.0), "broken": false, "yaw": PI * 0.5, "spark": false},
+			{"pos": Vector2(-2.0, -255.0), "broken": false, "yaw": PI * 0.5, "spark": false},
+			{"pos": Vector2(-6.0, -320.0), "broken": true, "yaw": PI * 0.48, "tilt": Vector2(0.28, -0.22), "spark": true},
+			{"pos": Vector2(-2.2, -395.0), "broken": false, "yaw": PI * 0.5, "spark": false},
+			{"pos": Vector2(5.2, -475.0), "broken": true, "yaw": PI * 0.5, "snapped": true, "spark": false},
 		],
 		[
-			{"pos": Vector2(5.2, -63.0), "broken": false, "yaw": 0.0, "skip_post": true},
-			{"pos": Vector2(-18.0, -63.5), "broken": false, "yaw": 0.0, "spark": false},
-			{"pos": Vector2(-42.0, -63.5), "broken": false, "yaw": 0.0, "spark": false},
-			{"pos": Vector2(-66.0, -63.5), "broken": true, "yaw": 0.0, "tilt": Vector2(-0.18, 0.44), "spark": true},
-			{"pos": Vector2(-88.0, -62.5), "broken": true, "yaw": 0.0, "snapped": true, "spark": false},
-			{"pos": Vector2(-155.0, -64.0), "broken": false, "yaw": 0.0, "spark": false},
-			{"pos": Vector2(-220.0, -70.0), "broken": false, "yaw": 0.0, "spark": false},
-			{"pos": Vector2(-290.0, -67.0), "broken": true, "yaw": 0.0, "tilt": Vector2(0.22, 0.30), "spark": true},
-			{"pos": Vector2(-345.0, -64.0), "broken": false, "yaw": 0.0, "spark": false},
+			{"pos": Vector2(6.2, -62.2), "broken": false, "yaw": 0.0, "skip_post": true},
+			{"pos": Vector2(-18.0, -61.5), "broken": false, "yaw": 0.0, "spark": false},
+			{"pos": Vector2(-42.0, -61.5), "broken": false, "yaw": 0.0, "spark": false},
+			{"pos": Vector2(-70.0, -60.5), "broken": true, "yaw": 0.0, "tilt": Vector2(-0.18, 0.44), "spark": true},
+			{"pos": Vector2(-88.0, -60.0), "broken": true, "yaw": 0.0, "snapped": true, "spark": false},
+			{"pos": Vector2(-155.0, -61.5), "broken": false, "yaw": 0.0, "spark": false},
+			{"pos": Vector2(-220.0, -68.8), "broken": false, "yaw": 0.0, "spark": false},
+			{"pos": Vector2(-290.0, -64.8), "broken": true, "yaw": 0.0, "tilt": Vector2(0.22, 0.30), "spark": true},
+			{"pos": Vector2(-345.0, -61.0), "broken": false, "yaw": 0.0, "spark": false},
 		],
 		[
-			{"pos": Vector2(5.2, -63.0), "broken": false, "yaw": 0.0, "skip_post": true},
-			{"pos": Vector2(26.0, -64.0), "broken": false, "yaw": 0.0, "spark": false},
-			{"pos": Vector2(50.0, -64.5), "broken": false, "yaw": 0.0, "spark": false},
-			{"pos": Vector2(74.0, -64.5), "broken": true, "yaw": 0.0, "tilt": Vector2(0.32, -0.22), "spark": false},
-			{"pos": Vector2(92.0, -63.5), "broken": false, "yaw": 0.0, "spark": false},
-			{"pos": Vector2(165.0, -68.0), "broken": false, "yaw": 0.0, "spark": false},
-			{"pos": Vector2(235.0, -76.0), "broken": true, "yaw": 0.0, "tilt": Vector2(-0.28, 0.25), "spark": true},
-			{"pos": Vector2(315.0, -70.0), "broken": false, "yaw": 0.0, "spark": false},
+			{"pos": Vector2(6.2, -62.2), "broken": false, "yaw": 0.0, "skip_post": true},
+			{"pos": Vector2(26.0, -62.2), "broken": false, "yaw": 0.0, "spark": false},
+			{"pos": Vector2(50.0, -62.2), "broken": false, "yaw": 0.0, "spark": false},
+			{"pos": Vector2(74.0, -62.2), "broken": true, "yaw": 0.0, "tilt": Vector2(0.32, -0.22), "spark": false},
+			{"pos": Vector2(92.0, -61.0), "broken": false, "yaw": 0.0, "spark": false},
+			{"pos": Vector2(165.0, -64.5), "broken": false, "yaw": 0.0, "spark": false},
+			{"pos": Vector2(235.0, -75.0), "broken": true, "yaw": 0.0, "tilt": Vector2(-0.28, 0.25), "spark": true},
+			{"pos": Vector2(315.0, -67.4), "broken": false, "yaw": 0.0, "spark": false},
 		],
 		[
-			{"pos": Vector2(-10.0, -320.0), "broken": false, "yaw": 0.0, "skip_post": true},
+			{"pos": Vector2(-6.0, -320.0), "broken": false, "yaw": 0.0, "skip_post": true},
 			{"pos": Vector2(-95.0, -332.0), "broken": false, "yaw": 0.0, "spark": false},
 			{"pos": Vector2(-175.0, -338.0), "broken": false, "yaw": 0.0, "spark": false},
 			{"pos": Vector2(-265.0, -328.0), "broken": true, "yaw": 0.0, "tilt": Vector2(0.26, 0.34), "spark": false},
@@ -2712,8 +2784,9 @@ func _build_random_objects() -> void:
 		{"pos": Vector2(5.4, -33.0), "yaw": -0.35, "text": "SHELTER 07  ->"},
 		{"pos": Vector2(-53.5, -63.0), "yaw": 0.25, "text": "LOGGING TRAIL"},
 		{"pos": Vector2(-8.0, -334.0), "yaw": 0.20, "text": "BELTWAY 14  <->  QUARANTINE"},
-		{"pos": Vector2(-218.0, -72.0), "yaw": 1.40, "text": "WEST VALLEY PASS"},
-		{"pos": Vector2(226.0, -78.0), "yaw": -1.35, "text": "EAST TIMBER BRIDGE"},
+		{"pos": Vector2(-218.0, -69.5), "yaw": 1.40, "text": "WEST VALLEY PASS"},
+		{"pos": Vector2(226.0, -74.5), "yaw": -1.35, "text": "EAST TIMBER BRIDGE"},
+		{"pos": Vector2(-4.5, -540.0), "yaw": 0.15, "text": "NORTH PASS -> OBSERVATORY"},
 	]:
 		var sy := surface_height(sp.pos.x, sp.pos.y)
 		var post := Vector3(sp.pos.x, sy, sp.pos.y)
@@ -2796,6 +2869,13 @@ func _build_wildlife() -> void:
 		{"species": "wolf", "pos": Vector2(85.0, -505.0)},
 		{"species": "fox", "pos": Vector2(-255.0, 22.0)},
 		{"species": "deer", "pos": Vector2(245.0, 18.0)},
+		{"species": "tiger", "pos": Vector2(-58.0, -78.0)},
+		{"species": "tiger", "pos": Vector2(72.0, -138.0)},
+		{"species": "tiger", "pos": Vector2(-210.0, -320.0)},
+		{"species": "tiger", "pos": Vector2(240.0, -245.0)},
+		{"species": "moose", "pos": Vector2(-92.0, -142.0)},
+		{"species": "moose", "pos": Vector2(-260.0, -295.0)},
+		{"species": "moose", "pos": Vector2(165.0, -395.0)},
 	]
 	for spec in animal_spawns:
 		var pt: Vector2 = spec.pos
@@ -2859,12 +2939,13 @@ func _update_wildlife(delta: float) -> void:
 	var player_pos := eli.global_position if is_instance_valid(eli) else Vector3.ZERO
 	var car_pos := cruiser.global_position if is_instance_valid(cruiser) else Vector3.INF
 	var sneaking := Input.is_action_pressed("sneak")
+	var zombies_arr: Array = session.get("zombies") if session.get("zombies") is Array else []
 	for i in range(_wildlife.size() - 1, -1, -1):
 		var a: Node3D = _wildlife[i]
 		if not is_instance_valid(a):
 			_wildlife.remove_at(i)
 			continue
-		a.call("step", delta, player_pos, car_pos, self, sneaking)
+		a.call("step", delta, player_pos, car_pos, self, sneaking, zombies_arr)
 	for i in range(_crows.size() - 1, -1, -1):
 		var c: Node3D = _crows[i]
 		if not is_instance_valid(c):
@@ -2905,6 +2986,7 @@ func _build_rescue_animals() -> void:
 		{"id": "deer", "name": "Willow", "pos": Vector2(-68.0, -44.0), "sanctuary": Vector2(-5.2, -16.9)},
 		{"id": "owl", "name": "Barnaby", "pos": Vector2(28.0, -48.0), "sanctuary": Vector2(-6.5, -14.8)},
 		{"id": "shepherd", "name": "Max", "pos": Vector2(48.0, -68.0), "sanctuary": Vector2(-4.5, -15.1)},
+		{"id": "tiger", "name": "Raja", "pos": Vector2(-38.0, -128.0), "sanctuary": Vector2(-6.1, -16.1)},
 	]
 	for spec in specs:
 		var r := RESCUE_ANIMAL.new()

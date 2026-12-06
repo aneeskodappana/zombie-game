@@ -6,6 +6,7 @@ extends Node3D
 enum State { PERCHED, TAKING_OFF, FLYING, LANDING, DEAD }
 
 const MESH_OPT := preload("res://core/mesh_opt.gd")
+const BIRD_RIG := preload("res://core/bird_rig.gd")
 const BIRD_MODELS := {
 	"crow": {"model": "res://art/animals/crow-real.glb", "scale": 0.92, "yaw": PI},
 	"eagle": {"model": "res://art/animals/eagle-real.glb", "scale": 1.05, "yaw": PI},
@@ -31,6 +32,8 @@ var rng := RandomNumberGenerator.new()
 
 var body_pivot: Node3D
 var visual: Node3D
+var _anim: AnimationPlayer
+var _active_clip := &""
 var hit_area: Area3D
 var caw_audio: AudioStreamPlayer3D
 var velocity := Vector3.ZERO
@@ -86,6 +89,11 @@ func setup_soaring(center: Vector3, radius: float, altitude: float) -> void:
 	perch_pos = Vector3(center.x, center.y + altitude, center.z)
 	state = State.FLYING
 	global_position = center + Vector3(cos(orbit_angle) * radius, altitude, sin(orbit_angle) * radius)
+	if visual != null:
+		BIRD_RIG.set_wings_open(visual, true)
+	if _anim != null and _anim.has_animation(&"Fly"):
+		_play_clip(&"Fly", 1.05)
+		_anim.seek(rng.randf() * _anim.get_animation(&"Fly").length, true)
 
 func startle(from_pos: Vector3, radius := 36.0) -> void:
 	if dead or state == State.FLYING or state == State.TAKING_OFF:
@@ -119,19 +127,23 @@ func step(delta: float, player_pos: Vector3, car_pos: Vector3, ground_world: Wor
 			startle(player_pos if global_position.distance_to(player_pos) < 11.5 else car_pos, 20.0)
 			return
 		wing_phase += delta * 2.0
-		body_pivot.rotation.x = maxf(0.0, sin(wing_phase * 1.6)) * 0.10
-		body_pivot.rotation.y = sin(wing_phase * 0.65) * 0.42
+		BIRD_RIG.set_wings_open(visual, false)
+		_play_clip(&"Idle", 0.95)
+		body_pivot.rotation.x = maxf(0.0, sin(wing_phase * 1.6)) * 0.06
+		body_pivot.rotation.y = sin(wing_phase * 0.65) * 0.25
 		body_pivot.rotation.z = lerpf(body_pivot.rotation.z, 0.0, minf(1.0, delta * 8.0))
 		if visual != null:
 			visual.position.y = 0.0
 		return
 
 	wing_phase += delta * (14.5 if state == State.TAKING_OFF else 9.5)
+	BIRD_RIG.set_wings_open(visual, true)
 	if visual != null:
-		visual.position.y = sin(wing_phase) * 0.08
+		visual.position.y = sin(wing_phase) * 0.025
 	body_pivot.rotation.y = 0.0
 
 	if state == State.TAKING_OFF:
+		_play_clip(&"TakeOff", 1.15)
 		state_timer -= delta
 		var target := orbit_center + Vector3(cos(orbit_angle) * orbit_radius, orbit_altitude, sin(orbit_angle) * orbit_radius)
 		var to_target := target - global_position
@@ -145,6 +157,7 @@ func step(delta: float, player_pos: Vector3, car_pos: Vector3, ground_world: Wor
 			body_pivot.rotation.x = clampf(dir.y * 0.55 - 0.35, -0.55, 0.35)
 			body_pivot.rotation.z = orbit_dir * 0.18
 	elif state == State.FLYING:
+		_play_clip(&"Fly", 1.05)
 		orbit_angle += orbit_dir * (fly_speed / maxf(orbit_radius, 4.0)) * delta
 		var next_pos := orbit_center + Vector3(cos(orbit_angle) * orbit_radius, orbit_altitude + sin(orbit_angle * 2.0) * 1.6, sin(orbit_angle) * orbit_radius)
 		var delta_vec := next_pos - global_position
@@ -161,6 +174,7 @@ func step(delta: float, player_pos: Vector3, car_pos: Vector3, ground_world: Wor
 			if state_timer <= 0.0 and perch_pos.distance_to(player_pos) > 18.0:
 				state = State.LANDING
 	elif state == State.LANDING:
+		_play_clip(&"Land", 1.0)
 		var to_perch := perch_pos - global_position
 		var dist := to_perch.length()
 		if dist < 0.35:
@@ -192,6 +206,21 @@ func _build_bird_visual() -> void:
 			mi.visibility_range_end = 70.0
 			mi.visibility_range_end_margin = 10.0
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_anim = BIRD_RIG.build_bird_rig(visual, kind)
+		BIRD_RIG.set_wings_open(visual, state != State.PERCHED and state != State.DEAD)
+		if _anim != null:
+			var initial_clip := &"Fly" if state == State.FLYING else &"Idle"
+			_play_clip(initial_clip, 1.0)
+			if _anim.has_animation(initial_clip):
+				_anim.seek(rng.randf() * _anim.get_animation(initial_clip).length, true)
+
+func _play_clip(clip: StringName, rate := 1.0) -> void:
+	if _anim == null or clip == &"" or not _anim.has_animation(clip):
+		return
+	if _active_clip != clip:
+		_anim.play(clip, 0.18)
+		_active_clip = clip
+	_anim.speed_scale = rate
 
 func _play_caw() -> void:
 	if caw_audio != null and not caw_audio.playing:

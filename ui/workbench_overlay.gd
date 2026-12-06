@@ -284,7 +284,9 @@ func _build_radio_ally() -> void:
 		if chosen.is_empty():
 			chosen = "Maya" if _ally_gender == "Girl" else "Liam"
 		session.roster.set_radio_ally(chosen, _ally_gender, _ally_role)
-		session.rules.say("%s (%s) linked on shortwave!" % [chosen, _ally_role])
+		if session.has_method("sync_human_ally"):
+			session.sync_human_ally()
+		session.rules.say("%s (%s) linked on shortwave — now active in the field!" % [chosen, _ally_role])
 		closed.emit()
 	)
 	_body.add_child(confirm)

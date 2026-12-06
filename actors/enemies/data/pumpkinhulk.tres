@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="EnemyData" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://actors/enemies/enemy_data.gd" id="1"]
+[ext_resource type="PackedScene" path="res://art/characters/infected-pumpkinhulk.glb" id="2"]
+
+[resource]
+script = ExtResource("1")
+display_name = "Hulk"
+model = ExtResource("2")
+is_creature = false
+gait_style = 0
+faces_positive_z = true
+tint = Color(1.0, 0.96, 0.92, 1)
+scale_range = Vector2(0.95, 1.06)
+collision_radius = 0.4
+body_height = 1.69
+health = 5
+speed_range = Vector2(0.95, 1.65)
+notice_range = Vector2(11.2, 15.5)
+reach = 1.65
+damage = 12.0

@@ -1,0 +1,76 @@
+[gd_scene load_steps=16 format=3]
+
+[ext_resource type="Script" path="res://worlds/observatory/observatory_world.gd" id="1"]
+[ext_resource type="Script" path="res://actors/enemies/enemy_data.gd" id="2"]
+[ext_resource type="Resource" path="res://worlds/blackpine/blackpine_survival.tres" id="3"]
+[ext_resource type="Script" path="res://components/interactable.gd" id="4"]
+[ext_resource type="Resource" path="res://actors/enemies/data/stalker.tres" id="e0"]
+[ext_resource type="Resource" path="res://actors/enemies/data/runner.tres" id="e1"]
+[ext_resource type="Resource" path="res://actors/enemies/data/beast.tres" id="e2"]
+[ext_resource type="Resource" path="res://actors/enemies/data/wraith.tres" id="e3"]
+[ext_resource type="Resource" path="res://actors/enemies/data/warzombie.tres" id="e4"]
+[ext_resource type="Resource" path="res://actors/enemies/data/zombiegirl.tres" id="e5"]
+[ext_resource type="Resource" path="res://actors/enemies/data/copzombie.tres" id="e6"]
+[ext_resource type="Resource" path="res://actors/enemies/data/parasite.tres" id="e7"]
+[ext_resource type="Resource" path="res://actors/enemies/data/prisoner.tres" id="e8"]
+[ext_resource type="Resource" path="res://actors/enemies/data/romero.tres" id="e9"]
+
+[node name="MountainObservatory" type="Node3D"]
+script = ExtResource("1")
+display_name = "Mountain Observatory"
+subtitle = "Alpine Ridge"
+survival = ExtResource("3")
+wave_enemies = Array[ExtResource("2")]([ExtResource("e4"), ExtResource("e6"), ExtResource("e5"), ExtResource("e0"), ExtResource("e1"), ExtResource("e7"), ExtResource("e8"), ExtResource("e9")])
+roaming_enemies = Array[ExtResource("2")]([ExtResource("e2"), ExtResource("e3")])
+roaming_interval = Vector2(9, 15)
+roaming_distance = Vector2(28, 48)
+enemy_floor_height = -12.0
+wave_message = "Alpine infected emerging from the treeline."
+navigation_bounds = AABB(-140, -10, -195, 280, 26, 240)
+kill_height = -30.0
+
+[node name="PlayerStart" type="Marker3D" parent="."]
+position = Vector3(0.0, 0.5, 16.0)
+
+[node name="VehicleStart" type="Marker3D" parent="."]
+position = Vector3(4.5, 0.8, 12.0)
+
+[node name="CompanionStart" type="Marker3D" parent="."]
+position = Vector3(-1.8, 0.5, 16.5)
+
+[node name="WaveSites" type="Node3D" parent="."]
+
+[node name="Site1" type="Marker3D" parent="WaveSites"]
+position = Vector3(-24.0, 3.5, -72.0)
+
+[node name="Site2" type="Marker3D" parent="WaveSites"]
+position = Vector3(24.0, 3.5, -86.0)
+
+[node name="Site3" type="Marker3D" parent="WaveSites"]
+position = Vector3(0.0, 4.5, -142.0)
+
+[node name="Stations" type="Node3D" parent="."]
+
+[node name="Bed" type="Marker3D" parent="Stations"]
+position = Vector3(-24.0, 2.0, -28.0)
+script = ExtResource("4")
+id = &"bed"
+display_name = "Ranger bunk"
+
+[node name="Meal" type="Marker3D" parent="Stations"]
+position = Vector3(-20.5, 2.0, -29.0)
+script = ExtResource("4")
+id = &"meal"
+display_name = "Cabin stove"
+
+[node name="Charger" type="Marker3D" parent="Stations"]
+position = Vector3(-20.0, 2.0, -26.5)
+script = ExtResource("4")
+id = &"charger"
+display_name = "Solar battery dock"
+
+[node name="Workbench" type="Marker3D" parent="Stations"]
+position = Vector3(-23.5, 2.0, -25.5)
+script = ExtResource("4")
+id = &"workbench"
+display_name = "Field workbench"

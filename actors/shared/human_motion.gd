@@ -33,6 +33,10 @@ var _look_pitch := 0.0
 var _bank := 0.0
 var _air_weight := 0.0
 var _collapse_start := 0.0
+var _cloak_bones: Array[int] = []
+var _cloak_rest: Array[Quaternion] = []
+var _cloak_lift := 0.09
+var _cloak_sway := 0.0
 
 func create(asset: PackedScene, parent: Node3D, forward_positive_z := true, tint := Color.WHITE) -> void:
 	model = asset.instantiate()
@@ -62,6 +66,13 @@ func create(asset: PackedScene, parent: Node3D, forward_positive_z := true, tint
 	bones["thigh.L"] = _bone(["LeftUpLeg", "thigh.L"])
 	bones["shin.L"] = _bone(["LeftLeg", "shin.L"])
 	bones["foot.L"] = _bone(["LeftFoot", "foot.L"])
+	_cloak_bones.clear()
+	_cloak_rest.clear()
+	for ci in range(1, 7):
+		var c_idx := skeleton.find_bone("Cloak%d" % ci)
+		if c_idx >= 0:
+			_cloak_bones.append(c_idx)
+			_cloak_rest.append(skeleton.get_bone_global_rest(c_idx).basis.orthonormalized().get_rotation_quaternion())
 	_cache_axes()
 	player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 	if player.has_animation(&"walk"):
@@ -119,6 +130,8 @@ func move(delta: float, speed: float, running: bool, aim: bool, pitch: float, re
 	_apply_human_life(delta, speed, running, aim, pitch, look_yaw, turn_rate, breath_effort)
 	if _air_weight > 0.01 and skeleton != null:
 		_apply_jump_pose(_air_weight, vertical_vel, vault_weight)
+	if not _cloak_bones.is_empty() and skeleton != null:
+		_apply_cloak(delta, speed, running, turn_rate, airborne, vertical_vel)
 	if aim_weight > 0.0 and skeleton != null:
 		_place_wrist(pitch, recoil, loading)
 
@@ -213,6 +226,32 @@ func _apply_human_life(delta: float, speed: float, running: bool, aim: bool, pit
 func _rotate_bone(index: int, pitch: float, yaw: float, roll: float) -> void:
 	var q := Quaternion(_up, yaw) * Quaternion(_right, pitch) * Quaternion(_fwd, roll)
 	_set_global_rotation(index, (q * _global_rotation(index)).normalized())
+
+## Streams and ripples multi-segment cloaks backward with movement speed, turning, and jumps
+## so legs remain clearly visible while walking and running.
+func _apply_cloak(delta: float, speed: float, running: bool, turn_rate: float, airborne: bool, vertical_vel: float) -> void:
+	var speed_t := clampf(speed / 4.8, 0.0, 1.0)
+	var target_lift := lerpf(0.10, 1.50, pow(speed_t, 0.68))
+	if running and speed > 2.5:
+		target_lift = maxf(target_lift, 1.38)
+	if airborne:
+		target_lift = maxf(target_lift, 1.10) + clampf(-vertical_vel * 0.045, -0.05, 0.36)
+	var target_sway := clampf(turn_rate * 0.055, -0.24, 0.24) + sin(gait_phase * TAU) * (0.11 * speed_t)
+	var dt := maxf(delta, 0.001)
+	_cloak_lift = lerpf(_cloak_lift, target_lift, minf(1.0, dt * (10.5 if target_lift > _cloak_lift else 5.5)))
+	_cloak_sway = lerpf(_cloak_sway, target_sway, minf(1.0, dt * 8.0))
+
+	const CURVE := [0.40, 0.64, 0.80, 0.91, 0.97, 1.0]
+	var wave_freq := 3.2 + speed * 2.1
+	var wave_amp := 0.025 + speed_t * 0.10 + (0.06 if airborne else 0.0)
+	for i in range(_cloak_bones.size()):
+		var c_idx := _cloak_bones[i]
+		var frac: float = CURVE[mini(i, CURVE.size() - 1)]
+		var flutter := sin(_life_time * wave_freq - float(i) * 0.85) * wave_amp * frac
+		var lift := clampf(_cloak_lift * frac + flutter, 0.02, 1.68)
+		var sway := _cloak_sway * frac + cos(_life_time * (wave_freq * 0.7) - float(i) * 0.7) * (wave_amp * 0.45 * frac)
+		var q := Quaternion(_right, -lift) * Quaternion(_fwd, sway)
+		_set_global_rotation(c_idx, (q * _cloak_rest[i]).normalized())
 
 ## Measures the clips and enables the style layer. Call once after create().
 func calibrate(style: GaitStyle) -> void:
@@ -417,6 +456,11 @@ func seat_pose(seat: Transform3D, wheel: Vector3, steering: float, delta := 0.0)
 		back_of_hand = hand_x.cross(fingers).normalized()
 		align_hand(side, Basis(hand_x, fingers, back_of_hand), 0.92)
 	curl_grip(true, 0.88)
+	if not _cloak_bones.is_empty() and skeleton != null:
+		const SEAT_CURVE := [0.30, 0.52, 0.70, 0.84, 0.94, 1.0]
+		for i in range(_cloak_bones.size()):
+			var q := Quaternion(_right, -0.78 * SEAT_CURVE[mini(i, SEAT_CURVE.size() - 1)])
+			_set_global_rotation(_cloak_bones[i], (q * _cloak_rest[i]).normalized())
 
 func _add_sneak_walk() -> void:
 	var library := player.get_animation_library(&"")
@@ -557,7 +601,8 @@ func _find_collapse_start() -> float:
 	player.play(&"death", 0.0)
 	player.seek(0.0, true)
 	skeleton.force_update_all_bone_transforms()
-	var stand_y := skeleton.get_bone_global_pose(hips).origin.y
+	var use_local_hips := skeleton.get_bone_parent(hips) < 0
+	var stand_y := (skeleton.get_bone_pose_position(hips) if use_local_hips else skeleton.get_bone_global_pose(hips).origin).dot(_up)
 	if stand_y <= 0.05:
 		return 0.0
 	var drop_at := 0.0
@@ -565,7 +610,7 @@ func _find_collapse_start() -> float:
 	while sample_t < anim.length:
 		player.seek(sample_t, true)
 		skeleton.force_update_all_bone_transforms()
-		var hy := skeleton.get_bone_global_pose(hips).origin.y
+		var hy := (skeleton.get_bone_pose_position(hips) if use_local_hips else skeleton.get_bone_global_pose(hips).origin).dot(_up)
 		if hy < stand_y * 0.66:
 			drop_at = maxf(0.0, sample_t - 0.02)
 			break

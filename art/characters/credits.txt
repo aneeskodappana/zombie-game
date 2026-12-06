@@ -29,3 +29,21 @@ Companion rig and animations were created for Blackpine Ridge.
 
 Active companion model and textures: Guardian on the Porch, Meshy AI model
 supplied by the user. Rigged for the companion's idle, sit, trot, and run clips.
+
+Arissa main character model and textures: Mixamo Arissa supplied by the user
+(character.fbx), rigged with SidearmGrip/SupportGrip blend shapes and standing,
+walk, sneak_walk, and run animations.
+
+Humanoid zombie animations (infected_idle, shamble, chase, strike, death):
+Mixamo Zombie Idle, Zombie Walk (In Place), Zombie Run (In Place), Zombie
+Attack, and Zombie Death retargeted onto infected-shambler.glb,
+infected-runner.glb, infected-stalker.glb, infected-trio-blouse.glb,
+infected-trio-sleeveless.glb, and infected-trio-torn-shirt.glb.
+
+Mixamo zombie characters (also using the Mixamo zombie animations):
+Warzombie F Pedroso (infected-warzombie.glb), Zombiegirl W Kurniawan
+(infected-zombiegirl.glb), Copzombie L Actisdato (infected-copzombie.glb),
+Yaku J Ignite (infected-yaku.glb), Pumpkinhulk L Shaw
+(infected-pumpkinhulk.glb), Prisoner B Styperek (infected-prisoner.glb),
+Skeletonzombie T Avelange (infected-skeletonzombie.glb), Parasite L Starkie
+(infected-parasite.glb), and Romero (infected-romero.glb).

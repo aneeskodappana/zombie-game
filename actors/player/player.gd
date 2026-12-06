@@ -5,15 +5,17 @@ extends CharacterBody3D
 
 const MODEL := preload("res://actors/player/character_model.gd")
 const CHARACTER_OPTIONS := {
+	"Arissa": MODEL.ARISSA,
 	"Lara Croft": MODEL.LARA,
 	"Maya": preload("res://art/characters/maya.glb"),
 }
 ## How each character walks and runs (see actors/shared/gait_style.gd).
 const CHARACTER_GAITS := {
+	"Arissa": preload("res://actors/shared/gaits/feminine.tres"),
 	"Lara Croft": preload("res://actors/shared/gaits/feminine.tres"),
 	"Maya": preload("res://actors/shared/gaits/feminine.tres"),
 }
-@export var character_name := "Lara Croft"
+@export var character_name := "Arissa"
 
 @export_group("Movement")
 @export var walk_speed := 2.30
@@ -127,7 +129,8 @@ func toggle_uv_mode() -> void:
 
 func set_face_view(enabled: bool) -> void:
 	if enabled:
-		face_arm.rotation = Vector3(-0.045, actor.rotation.y + PI - deg_to_rad(25.0), 0)
+		face_arm.spring_length = 0.92
+		face_arm.rotation = Vector3(0.03, actor.rotation.y + PI - deg_to_rad(22.0), 0)
 		face_camera.make_current()
 		actor.show()
 	else:
@@ -135,6 +138,15 @@ func set_face_view(enabled: bool) -> void:
 	$FaceArm/FaceCamera/Fill.visible = enabled
 
 func _unhandled_input(event: InputEvent) -> void:
+	if face_camera.current and event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			face_arm.spring_length = clampf(face_arm.spring_length - 0.08, 0.52, 1.45)
+			get_viewport().set_input_as_handled()
+			return
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			face_arm.spring_length = clampf(face_arm.spring_length + 0.08, 0.52, 1.45)
+			get_viewport().set_input_as_handled()
+			return
 	if aiming:
 		var levels := _zoom_levels()
 		if levels.size() > 1:
@@ -257,7 +269,7 @@ func _physics_process(delta: float) -> void:
 	var breath_effort := clampf(1.0 - game.rules.energy / 100.0, 0.0, 1.0)
 	actor.animate(delta, _anim_speed, running, aiming or kick > 0.05, equipped, game.rules.reloading > 0, kick, eyes.rotation.x, sneaking, look_yaw, turn_rate, breath_effort, not on_floor_now, velocity.y, clampf(_vault_timer / 0.42, 0.0, 1.0))
 	var phase: float = actor.motion.gait_phase
-	if character_name == "Lara Croft" and actor.motion.active_clip in [&"walk", &"run"]:
+	if character_name in ["Arissa", "Lara Croft"] and actor.motion.active_clip in [&"walk", &"run"]:
 		var contact_phase := 0.38 if actor.motion.active_clip == &"run" else 0.34
 		phase = fposmod(phase - contact_phase, 1.0)
 	var new_step := int(phase * 2.0)

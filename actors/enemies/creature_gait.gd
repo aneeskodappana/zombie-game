@@ -125,6 +125,21 @@ func _step_limb(limb: Limb, step_phase: float, neutral: Vector3, height: float, 
 	target.y -= bob
 	limb.place(target, tip_roll * sin(TAU * swing) * weight)
 
+func collapse(progress: float) -> void:
+	if skeleton == null:
+		return
+	var t := clampf(progress, 0.0, 1.0)
+	weight = 0.0
+	for leg in legs:
+		var flat_leg := Vector3(leg.rest_end.x * 1.15, lerpf(leg.rest_end.y, leg.anchor.y - 0.12, 0.38), leg.rest_end.z - 0.28)
+		leg.place(leg.rest_end.lerp(flat_leg, t), -0.35 * t)
+	for arm in arms:
+		var splay_x := signf(arm.rest_end.x) * maxf(absf(arm.rest_end.x), 0.22) * 1.18
+		var flat_arm := Vector3(splay_x, lerpf(arm.rest_end.y, arm.anchor.y - 0.18, 0.55), arm.rest_end.z + (0.18 if creature_index == CRAWLER else -0.10))
+		arm.place(arm.rest_end.lerp(flat_arm, t), 0.25 * t)
+	for index in range(tail.size()):
+		skeleton.set_bone_pose_rotation(tail[index], Quaternion(Vector3.RIGHT, -0.18 * t))
+
 func reset() -> void:
 	if weight <= 0.0:
 		return

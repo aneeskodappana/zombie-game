@@ -37,6 +37,7 @@ var _hit_mats: Array[Dictionary] = []
 var _hit_flash := 0.0
 var _hit_flash_head := false
 var _fall_progress := 0.0
+var _terrain_basis := Basis.IDENTITY
 
 var nearest_threat_dist := INF
 var nearest_threat_pos := Vector3.INF
@@ -51,7 +52,8 @@ func _ready() -> void:
 	set_process(false)
 	collision_layer = 0
 	collision_mask = Layers.BLOCKING | Layers.SMALL_TREE
-	floor_snap_length = 0.36
+	floor_snap_length = 0.55
+	floor_max_angle = deg_to_rad(52.0)
 	health = Health.new()
 	health.name = "Health"
 	health.reset(2)
@@ -150,12 +152,15 @@ func follow(delta: float, leader: Vector3) -> void:
 		velocity.x = move_toward(velocity.x, 0.0, delta * 20.0)
 		velocity.z = move_toward(velocity.z, 0.0, delta * 20.0)
 	if is_on_floor():
-		velocity.y = -0.06
+		velocity.y = -0.15
 	else:
 		velocity += get_gravity() * gravity_scale * delta
 	var prior := global_position
 	move_and_slide()
+	if is_on_floor():
+		apply_floor_snap()
 	var pace := flat_distance(prior) / maxf(delta, 0.001)
+	_align_to_terrain(delta, pace)
 	if not waiting and distance > 6.0 and pace < 0.24:
 		blocked_time += delta
 		if blocked_time > stuck_seconds:
@@ -207,6 +212,9 @@ func ride(seat: Transform3D) -> void:
 		riding = true
 		collision_mask = 0
 		velocity = Vector3.ZERO
+		_terrain_basis = Basis.IDENTITY
+		if dog_visual != null:
+			dog_visual.basis = Basis(Vector3.UP, PI)
 		_play(&"sit")
 	global_transform = seat
 	_sync_head_area()
@@ -221,6 +229,52 @@ func leave_vehicle(preferred: Vector3, fallback: Vector3) -> void:
 	var floor_hit := get_world_3d().direct_space_state.intersect_ray(ray)
 	global_position = floor_hit.position + Vector3.UP * 0.06 if not floor_hit.is_empty() and floor_hit.collider.is_in_group("soft_ground") else fallback
 	_sync_head_area()
+
+func _sample_ground_y(world_x: float, world_z: float) -> float:
+	var space := get_world_3d().direct_space_state
+	if space == null:
+		return global_position.y
+	var ray := PhysicsRayQueryParameters3D.create(Vector3(world_x, global_position.y + 1.2, world_z), Vector3(world_x, global_position.y - 1.6, world_z), Layers.WORLD, [get_rid()])
+	var hit := space.intersect_ray(ray)
+	return hit.position.y if not hit.is_empty() else global_position.y
+
+func _align_to_terrain(delta: float, pace: float) -> void:
+	if dog_visual == null:
+		return
+	const HALF_LEN := 0.34
+	const HALF_W := 0.16
+	var fwd := -global_basis.z
+	fwd.y = 0.0
+	fwd = fwd.normalized() if fwd.length_squared() > 0.001 else Vector3.FORWARD
+	var right := global_basis.x
+	right.y = 0.0
+	right = right.normalized() if right.length_squared() > 0.001 else Vector3.RIGHT
+
+	var h_c := _sample_ground_y(global_position.x, global_position.z)
+	var p_f := global_position + fwd * HALF_LEN
+	var p_b := global_position - fwd * HALF_LEN
+	var p_r := global_position + right * HALF_W
+	var p_l := global_position - right * HALF_W
+	var h_f := _sample_ground_y(p_f.x, p_f.z)
+	var h_b := _sample_ground_y(p_b.x, p_b.z)
+	var h_r := _sample_ground_y(p_r.x, p_r.z)
+	var h_l := _sample_ground_y(p_l.x, p_l.z)
+
+	var stance_avg := (h_f + h_b + h_l + h_r) * 0.25
+	var target_y := maxf(h_c, lerpf(h_c, stance_avg, 0.25))
+	if global_position.y < h_c - 0.02:
+		global_position.y = h_c + 0.01
+		velocity.y = maxf(velocity.y, 0.0)
+	elif not is_on_floor() and velocity.y <= 0.15 and global_position.y <= target_y + 0.42:
+		global_position.y = move_toward(global_position.y, target_y, delta * maxf(7.0, pace * 1.6))
+		if absf(global_position.y - target_y) < 0.02:
+			velocity.y = 0.0
+
+	var pitch := clampf(atan2(h_f - h_b, 2.0 * HALF_LEN), -deg_to_rad(30.0), deg_to_rad(30.0))
+	var roll := clampf(atan2(h_l - h_r, 2.0 * HALF_W), -deg_to_rad(20.0), deg_to_rad(20.0))
+	var target_basis := Basis.from_euler(Vector3(pitch, 0.0, roll)).orthonormalized()
+	_terrain_basis = _terrain_basis.orthonormalized().slerp(target_basis, 1.0 - exp(-12.0 * delta)).orthonormalized()
+	dog_visual.basis = _terrain_basis * Basis(Vector3.UP, PI)
 
 func _play(clip: StringName, rate := 1.0) -> void:
 	if active_clip != clip:

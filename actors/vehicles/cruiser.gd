@@ -70,6 +70,11 @@ var engine: AudioStreamPlayer3D
 var bump_sound: AudioStreamPlayer3D
 var dash_light: OmniLight3D
 var headlamps: Array[SpotLight3D] = []
+var fill_lamp: SpotLight3D
+var tail_light: OmniLight3D
+var _headlamp_lens_mats: Array[StandardMaterial3D] = []
+var _taillamp_lens_mats: Array[StandardMaterial3D] = []
+var headlight_mode := 1  # 0 = Off, 1 = Low Beam, 2 = High Beam
 var spawn_transform := Transform3D.IDENTITY
 var bumper: Area3D
 ## Infected recently knocked down by the car, mapped to the time (s) they may be struck again.
@@ -151,19 +156,70 @@ func _ready() -> void:
 	for x in [-0.72, 0.72]:
 		var lamp := SpotLight3D.new()
 		lamp.position = Vector3(x, 1.03, -2.05)
-		lamp.rotation.x = -0.13
-		lamp.light_color = Color("#ffdda5")
-		lamp.light_energy = 2.9
-		lamp.spot_range = 25.0
-		lamp.spot_angle = 29.0
+		lamp.rotation.x = -0.09
+		lamp.light_color = Color("#fff0cc")
+		lamp.light_energy = 9.5
+		lamp.spot_range = 52.0
+		lamp.spot_angle = 38.0
+		lamp.spot_attenuation = 0.58
 		lamp.hide()
 		visual.add_child(lamp)
 		headlamps.append(lamp)
+
+		var lens := MeshInstance3D.new()
+		var lens_sph := SphereMesh.new()
+		lens_sph.radius = 0.11
+		lens_sph.height = 0.16
+		lens.mesh = lens_sph
+		lens.position = Vector3(x, 0.99, -1.96)
+		lens.scale = Vector3(1.1, 0.85, 0.55)
+		var lmat := StandardMaterial3D.new()
+		lmat.albedo_color = Color("#fff4d8")
+		lmat.emission_enabled = true
+		lmat.emission = Color("#ffe4a8")
+		lmat.emission_energy_multiplier = 0.0
+		lens.material_override = lmat
+		visual.add_child(lens)
+		_headlamp_lens_mats.append(lmat)
+
+		var tail_lens := MeshInstance3D.new()
+		var tail_box := BoxMesh.new()
+		tail_box.size = Vector3(0.24, 0.10, 0.06)
+		tail_lens.mesh = tail_box
+		tail_lens.position = Vector3(x, 0.99, 1.97)
+		var tmat := StandardMaterial3D.new()
+		tmat.albedo_color = Color("#5a1212")
+		tmat.emission_enabled = true
+		tmat.emission = Color("#ff2a1f")
+		tmat.emission_energy_multiplier = 0.0
+		tail_lens.material_override = tmat
+		visual.add_child(tail_lens)
+		_taillamp_lens_mats.append(tmat)
+
+	fill_lamp = SpotLight3D.new()
+	fill_lamp.position = Vector3(0.0, 1.08, -2.02)
+	fill_lamp.rotation.x = -0.22
+	fill_lamp.light_color = Color("#ffe6ba")
+	fill_lamp.light_energy = 4.2
+	fill_lamp.spot_range = 24.0
+	fill_lamp.spot_angle = 58.0
+	fill_lamp.spot_attenuation = 0.72
+	fill_lamp.hide()
+	visual.add_child(fill_lamp)
+
+	tail_light = OmniLight3D.new()
+	tail_light.position = Vector3(0.0, 1.00, 2.20)
+	tail_light.light_color = Color("#ff3022")
+	tail_light.light_energy = 0.55
+	tail_light.omni_range = 4.5
+	tail_light.hide()
+	visual.add_child(tail_light)
+
 	dash_light = OmniLight3D.new()
 	dash_light.position = Vector3(-0.55, 1.39, -0.46)
 	dash_light.light_color = Color("#f0cf9b")
-	dash_light.light_energy = 0.65
-	dash_light.omni_range = 1.32
+	dash_light.light_energy = 0.85
+	dash_light.omni_range = 1.45
 	dash_light.hide()
 	visual.add_child(dash_light)
 	if DisplayServer.get_name() != "headless":
@@ -382,6 +438,12 @@ func drive(delta: float, steering_input: float, throttle: float, braking: bool) 
 			sleeping = true
 	var grip := lerpf(1.0, 0.50, clampf(absf(speed) / top_speed, 0.0, 1.0))
 	steering = -steering_pose * max_wheel_angle * grip
+	var braking_active := braking or opposing
+	for tmat in _taillamp_lens_mats:
+		tmat.emission_energy_multiplier = (3.4 if braking_active else 1.2) if (occupied and headlight_mode > 0) else (2.2 if braking_active else 0.0)
+	if tail_light != null:
+		tail_light.visible = occupied and (headlight_mode > 0 or braking_active)
+		tail_light.light_energy = 1.35 if braking_active else 0.55
 	if engine != null:
 		engine.pitch_scale = 0.85 + absf(speed) * 0.062 + absf(throttle) * 0.10
 
@@ -525,8 +587,9 @@ func set_occupied(value: bool) -> void:
 	engine_force = 0.0
 	brake = 0.0 if value else parking_brake
 	_update_wheels(0.0)
-	for lamp in headlamps:
-		lamp.visible = occupied
+	if occupied and headlight_mode == 0:
+		headlight_mode = 1
+	_apply_headlight_state()
 	dash_light.visible = occupied
 	if engine != null:
 		if occupied:
@@ -715,6 +778,14 @@ func _destroy() -> void:
 	brake = parking_brake
 	for lamp in headlamps:
 		lamp.visible = false
+	if fill_lamp != null:
+		fill_lamp.visible = false
+	if tail_light != null:
+		tail_light.visible = false
+	for lmat in _headlamp_lens_mats:
+		lmat.emission_energy_multiplier = 0.0
+	for tmat in _taillamp_lens_mats:
+		tmat.emission_energy_multiplier = 0.0
 	dash_light.visible = false
 	if engine != null:
 		engine.stop()
@@ -731,6 +802,37 @@ func _destroy() -> void:
 	for mat in _hull_mats:
 		mat.albedo_color = mat.albedo_color.darkened(0.68)
 	vehicle_destroyed.emit(global_position)
+
+func cycle_headlights() -> String:
+	headlight_mode = (headlight_mode + 1) % 3
+	_apply_headlight_state()
+	match headlight_mode:
+		1:
+			return "Headlights: Low Beam."
+		2:
+			return "Headlights: High Beam."
+		_:
+			return "Headlights: Off."
+
+func _apply_headlight_state() -> void:
+	var active := occupied and not destroyed and headlight_mode > 0
+	var high := headlight_mode == 2
+	for lamp in headlamps:
+		lamp.visible = active
+		lamp.rotation.x = -0.055 if high else -0.095
+		lamp.light_energy = 16.0 if high else 9.5
+		lamp.spot_range = 85.0 if high else 52.0
+		lamp.spot_angle = 45.0 if high else 38.0
+		lamp.spot_attenuation = 0.48 if high else 0.58
+	if fill_lamp != null:
+		fill_lamp.visible = active
+		fill_lamp.light_energy = 6.0 if high else 4.2
+	for lmat in _headlamp_lens_mats:
+		lmat.emission_energy_multiplier = (4.2 if high else 2.6) if active else 0.0
+	for tmat in _taillamp_lens_mats:
+		tmat.emission_energy_multiplier = 1.2 if active else 0.0
+	if tail_light != null:
+		tail_light.visible = active
 
 func _ground_below(at: Vector3) -> Dictionary:
 	var ray := PhysicsRayQueryParameters3D.create(at + Vector3.UP * 1.7, at - Vector3.UP * 2.0, Layers.WORLD, [get_rid()])

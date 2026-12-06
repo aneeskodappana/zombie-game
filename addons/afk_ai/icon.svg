@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="28" fill="#111111"/>
+  <!-- a rig bone between two joints, in two shades like a lit octahedron -->
+  <polygon points="41.2,86.8 41.8,63.6 89.8,38.2" fill="#FFC83D"/>
+  <polygon points="41.2,86.8 64.4,86.2 89.8,38.2" fill="#F29A16"/>
+  <circle cx="92" cy="36" r="11" fill="#FFFFFF" stroke="#111111" stroke-width="4"/>
+  <circle cx="38" cy="90" r="13" fill="#FFFFFF" stroke="#111111" stroke-width="4"/>
+</svg>

@@ -11,6 +11,8 @@ const DECOY_SCENE := preload("res://game/decoy_projectile.gd")
 const ROSTER_SCRIPT := preload("res://core/companion_roster.gd")
 const INVESTIGATION_SCRIPT := preload("res://core/investigation_manager.gd")
 const RESCUE_ANIMAL_SCRIPT := preload("res://actors/wildlife/rescue_animal.gd")
+const HUMAN_ALLY_SCRIPT := preload("res://actors/companion/human_ally.gd")
+const SAVE_MANAGER := preload("res://core/save_manager.gd")
 
 ## The world to play. Swap this for another world scene to change levels.
 @export var world_scene: PackedScene = preload("res://worlds/blackpine/blackpine.tscn")
@@ -64,8 +66,13 @@ var infected_downed := 0
 var feedback: Node3D
 var cruiser: Cruiser
 var dog: Companion
+var ally: Node3D
+var current_world_path := "res://worlds/blackpine/blackpine.tscn"
+var _stealth_target: Enemy = null
 
 func _ready() -> void:
+	if world_scene != null and not world_scene.resource_path.is_empty():
+		current_world_path = world_scene.resource_path
 	world = world_scene.instantiate() as World
 	world.name = "World"
 	add_child(world)
@@ -131,6 +138,12 @@ func _input(event: InputEvent) -> void:
 	if event.is_action_pressed("fullscreen") and DisplayServer.get_name() != "headless":
 		var is_fullscreen := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if is_fullscreen else DisplayServer.WINDOW_MODE_FULLSCREEN)
+	elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F5:
+		rules.say(SAVE_MANAGER.save_game(self))
+		get_viewport().set_input_as_handled()
+	elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F9:
+		rules.say(SAVE_MANAGER.load_game(self))
+		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("journal") and not down and not guide and not eli.face_camera.current:
 		if has_node("HUD") and $HUD.has_method("toggle_journal"):
 			$HUD.toggle_journal()
@@ -152,7 +165,10 @@ func _input(event: InputEvent) -> void:
 		rules.say("First-person view." if eli.first_person else "Third-person view.")
 		get_viewport().set_input_as_handled()
 	elif is_node_ready() and eli.face_camera.current:
-		if event.is_action_pressed("release_mouse"):
+		if event.is_action_pressed("change_character"):
+			eli.next_character()
+			get_viewport().set_input_as_handled()
+		elif event.is_action_pressed("release_mouse") or (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT):
 			eli.set_face_view(false)
 			mouse_released = true
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -248,11 +264,17 @@ func _physics_process(delta: float) -> void:
 		dog.follow(delta, eli.global_position)
 		if dog.detect_threats(zombies, roster.threat_sense_bonus()):
 			rules.say("Scout growls softly — infected nearby (%dm)!" % int(round(dog.nearest_threat_dist)))
+	if is_instance_valid(ally):
+		ally.call("step", delta, eli.global_position, zombies, feedback, false)
 	_update_interaction()
 	if Input.is_action_just_pressed("interact") and not eligible.is_empty():
 		if eligible == &"cruiser":
 			_enter_cruiser()
 			return
+		elif eligible == &"human_ally_care":
+			interact_human_ally()
+		elif eligible == &"stealth_takedown":
+			_perform_stealth_takedown()
 		elif not world.try_interact(eligible, self):
 			rules.interact(eligible)
 	if Input.is_action_just_pressed("torch"):
@@ -301,6 +323,10 @@ func _drive(delta: float) -> void:
 	eli.rotation.y = cruiser.rotation.y
 	if is_instance_valid(dog) and not dog.dead and not dog.riding:
 		dog.follow(delta, eli.global_position)
+	if is_instance_valid(ally):
+		ally.call("step", delta, eli.global_position, zombies, feedback, true)
+	if Input.is_action_just_pressed("torch"):
+		rules.say(cruiser.cycle_headlights())
 	if Input.is_action_just_pressed("interact"):
 		_exit_cruiser()
 	_update_patrol(delta)
@@ -508,6 +534,8 @@ func _update_interaction() -> void:
 	points.merge(world.dynamic_points(self), true)
 	if world.is_outdoors(body_pos) and cruiser != null and not cruiser.destroyed:
 		points[&"cruiser"] = cruiser.closest_entry_point(from)
+	if is_instance_valid(ally) and not driving():
+		points[&"human_ally_care"] = ally.global_position + Vector3.UP * 1.1
 	for station in points:
 		var at: Vector3 = points[station]
 		var offset := at - from
@@ -542,14 +570,23 @@ func _update_interaction() -> void:
 			best_score = score
 			eligible = station
 	rules.nearest = eligible
+	_stealth_target = null
+	if eligible.is_empty() and not driving() and Input.is_action_pressed("sneak"):
+		_stealth_target = _find_stealth_takedown_target()
+		if _stealth_target != null:
+			eligible = &"stealth_takedown"
 
 func prompt() -> String:
 	var action := world.action_prompt(eli.global_position)
 	var interact_txt := ""
 	if driving():
-		interact_txt = "E  Get out" if absf(cruiser.speed) < 0.5 else ""
+		interact_txt = "F  Headlights     V  Cockpit     E  Get out" if absf(cruiser.speed) < 0.5 else "F  Headlights     V  Cockpit"
 	elif eligible == &"cruiser":
 		interact_txt = "E  Drive the cruiser"
+	elif eligible == &"human_ally_care" and is_instance_valid(ally):
+		interact_txt = str(ally.call("action_prompt"))
+	elif eligible == &"stealth_takedown":
+		interact_txt = "E  Silent Takedown"
 	else:
 		var special := world.prompt_for(eligible, self)
 		interact_txt = special if not special.is_empty() else rules.prompt()
@@ -649,7 +686,8 @@ func _update_patrol(delta: float) -> void:
 		spawned_day = rules.day
 		var sites := world.wave_sites()
 		for index in range(mini(sites.size(), world.wave_enemies.size())):
-			var kind: EnemyData = world.wave_enemies[index]
+			var enemy_idx := (index + maxi(0, rules.day - 1) * sites.size()) % world.wave_enemies.size()
+			var kind: EnemyData = world.wave_enemies[enemy_idx]
 			if _alive(kind):
 				continue
 			var site: Vector3 = sites[index]
@@ -665,6 +703,8 @@ func _update_patrol(delta: float) -> void:
 	var noisy: bool = driving() or (noise_time > 0.0 and not elevated_sneak) or (eli.running and not sneaking)
 	var torch_on: bool = eli.torch and not driving()
 	var sight_mult: float = roster.stealth_sight_multiplier() * (0.55 if (sneaking and in_cover) else (0.78 if in_cover else 1.0))
+	var storm_hearing := 0.72 if weather_label() == "STORM" else 1.0
+	var hearing_mult: float = roster.hearing_deterrent_multiplier() * storm_hearing
 	var is_night := not rules.daylight()
 	if not exposed:
 		stealth_state = "SHELTER"
@@ -682,7 +722,7 @@ func _update_patrol(delta: float) -> void:
 		if not is_instance_valid(walker):
 			continue
 		var siege_point: Vector3 = Vector3.INF if exposed else world.fence_approach_point(eli.global_position, walker.bias)
-		var landed: bool = walker.step(delta, eli.global_position, exposed, noisy, torch_on, sneaking, siege_point, cruiser, sight_mult, is_night)
+		var landed: bool = walker.step(delta, eli.global_position, exposed, noisy, torch_on, sneaking, siege_point, cruiser, sight_mult, is_night, hearing_mult)
 		if exposed and walker.alert:
 			threat_distance = minf(threat_distance, walker.position.distance_to(eli.position))
 		if landed and hit_timer <= 0.0:
@@ -948,3 +988,114 @@ func phase_countdown() -> String:
 		label = "NIGHTFALL IN"
 		seconds = int(ceil((config.dusk - rules.minutes) / config.day_rate))
 	return "%s  %02d:%02d" % [label, seconds / 60, seconds % 60]
+
+func weather_label() -> String:
+	if world != null and world.has_method("get_weather_label"):
+		return str(world.call("get_weather_label"))
+	return "CLEAR"
+
+func sync_human_ally() -> void:
+	if roster == null or not roster.ally_contacted:
+		if is_instance_valid(ally):
+			ally.queue_free()
+			ally = null
+		return
+	if not is_instance_valid(ally):
+		ally = HUMAN_ALLY_SCRIPT.new()
+		ally.name = "HumanAlly"
+		add_child(ally)
+		var spawn_pt := eli.global_position + Vector3(-1.8, 0.1, 0.8)
+		var marker_pt := world.marker(^"CompanionStart") if world != null else null
+		if marker_pt != null and marker_pt.global_position.distance_to(eli.global_position) < 28.0:
+			spawn_pt = marker_pt.global_position + Vector3(-1.2, 0.05, 0.0)
+		ally.global_position = spawn_pt
+	ally.call("configure", roster.ally_name, roster.ally_gender, roster.ally_role)
+
+func interact_human_ally() -> void:
+	if not is_instance_valid(ally):
+		return
+	if bool(ally.call("can_medic_patch")) and rules.health < 92.0:
+		ally.call("use_medic_patch")
+		rules.health = minf(100.0, rules.health + 18.0)
+		rules.say("%s patched your wounds (+18 Health)." % str(ally.get("ally_name")))
+	else:
+		rules.say(str(ally.call("toggle_follow")))
+
+func _find_stealth_takedown_target() -> Enemy:
+	if not is_instance_valid(eli) or eli.global_position == Vector3.ZERO:
+		return null
+	var best: Enemy = null
+	var best_d := 2.15
+	for walker in zombies:
+		if not is_instance_valid(walker) or walker.is_in_group("corpses") or walker.health.is_dead():
+			continue
+		if walker.alert:
+			continue
+		var off := eli.global_position - walker.global_position
+		off.y = 0.0
+		var d := off.length()
+		if d < best_d and d > 0.1:
+			var enemy_fwd := -walker.global_basis.z
+			enemy_fwd.y = 0.0
+			if enemy_fwd.length_squared() > 0.01 and enemy_fwd.normalized().dot(off / d) < 0.35:
+				best_d = d
+				best = walker
+	return best
+
+func _perform_stealth_takedown() -> void:
+	var walker := _stealth_target
+	_stealth_target = null
+	if not is_instance_valid(walker) or walker.is_in_group("corpses"):
+		return
+	var hit_pos := walker.global_position + Vector3.UP * 1.15
+	var dir := (walker.global_position - eli.global_position).normalized()
+	walker.react_to_hit(hit_pos, dir, true, true)
+	_damage_infected(walker, walker.health.current, hit_pos, dir, false, true)
+	rules.say("Silent takedown.")
+
+func switch_world(scene_path: String, notice_msg := "") -> void:
+	var packed := load(scene_path) as PackedScene
+	if packed == null:
+		rules.say("Could not load area: " + scene_path)
+		return
+	if driving() and is_instance_valid(cruiser):
+		_force_exit_destroyed_cruiser()
+	weapon_ammo[weapon_slot] = Vector2i(rules.loaded, rules.reserve)
+	for z in zombies:
+		if is_instance_valid(z):
+			z.queue_free()
+	zombies.clear()
+	if is_instance_valid(world):
+		remove_child(world)
+		world.queue_free()
+	current_world_path = scene_path
+	world = packed.instantiate() as World
+	world.name = "World"
+	add_child(world)
+	move_child(world, 0)
+	get_window().title = "The Last Girl: Wild Escape — %s" % world.display_name
+	_place(eli, world.marker(^"PlayerStart"))
+	eli.spawn_point = eli.global_position
+	eli.velocity = Vector3.ZERO
+	eli.reset_physics_interpolation()
+	var vehicle_start := world.marker(^"VehicleStart")
+	if is_instance_valid(cruiser) and vehicle_start != null:
+		cruiser.transform = vehicle_start.global_transform
+		cruiser.position.y = world.surface_height(cruiser.position.x, cruiser.position.z) + 0.08
+		cruiser.linear_velocity = Vector3.ZERO
+		cruiser.angular_velocity = Vector3.ZERO
+		cruiser.reset_physics_interpolation()
+	if is_instance_valid(dog):
+		_place(dog, world.marker(^"CompanionStart"))
+		dog.last_leader = eli.global_position
+		dog.velocity = Vector3.ZERO
+		dog.reset_physics_interpolation()
+	if is_instance_valid(ally):
+		ally.global_position = eli.global_position + Vector3(-1.6, 0.08, 0.6)
+		ally.velocity = Vector3.ZERO
+	spawned_day = -1
+	session_elapsed = 0.0
+	creature_spawn_time = 6.0
+	_initial_distant_spawned = false
+	if not notice_msg.is_empty():
+		rules.say(notice_msg)
