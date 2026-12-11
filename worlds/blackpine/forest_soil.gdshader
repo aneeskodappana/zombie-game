@@ -54,32 +54,33 @@ void fragment() {
 	vec3 dirt_b = texture(earth_map, uv_soil_b).rgb;
 
 	vec3 litter = mix(litter_a, litter_b, smoothstep(0.32, 0.74, macro));
-	vec3 dark_mud = mix(dirt_a, dirt_b, 0.45) * vec3(0.92, 0.86, 0.79);
-	float hollow_wet = smoothstep(0.46, 0.82, COLOR.g * 0.75 + (1.0 - macro) * 0.35);
+	// Rich Kerala red-ochre laterite earth (Chengaallu soil) and mossy tropical humus
+	vec3 laterite_earth = mix(dirt_a, dirt_b, 0.45) * vec3(1.18, 0.66, 0.44);
+	float hollow_wet = smoothstep(0.42, 0.80, COLOR.g * 0.78 + (1.0 - macro) * 0.35);
 	float trail = COLOR.a;
-	float dirt_mix = clamp(max(trail * 0.90, hollow_wet * 0.72 + (micro - 0.5) * 0.28), 0.0, 1.0);
+	float dirt_mix = clamp(max(trail * 0.94, hollow_wet * 0.68 + (micro - 0.5) * 0.25), 0.0, 1.0);
 
-	vec3 moss_tint = mix(vec3(0.84, 0.94, 0.76), vec3(1.16, 1.04, 0.86), trail);
-	vec3 ground = mix(litter * moss_tint, dark_mud * vec3(1.14, 1.02, 0.86), dirt_mix);
+	vec3 tropical_moss = mix(vec3(0.56, 0.84, 0.42), vec3(1.14, 0.74, 0.48), trail);
+	vec3 ground = mix(litter * tropical_moss, laterite_earth * vec3(1.08, 0.92, 0.80), dirt_mix);
 	float ao = mix(0.78, 1.12, COLOR.r) * mix(0.86, 1.12, detail);
-	float soil_wetness = clamp(hollow_wet * 0.68 + trail * 0.28 * (1.0 - detail * 0.4), 0.0, 0.82);
-	vec3 soil_albedo = ground * ao * mix(1.22, 0.88, soil_wetness * 0.55);
+	float soil_wetness = clamp(hollow_wet * 0.72 + trail * 0.32 * (1.0 - detail * 0.4), 0.0, 0.85);
+	vec3 soil_albedo = ground * ao * mix(1.18, 0.84, soil_wetness * 0.55);
 
-	// Crisp normal relief for soil and needles.
+	// Crisp normal relief for laterite earth and tropical litter.
 	vec3 n_a = texture(ground_normal, uv_litter_a).rgb;
 	vec3 n_b = texture(ground_normal, uv_soil_b).rgb;
 	vec3 soil_norm = mix(n_a, n_b, 0.42);
 
-	// Paved asphalt highway (COLOR.b) with crushed gravel shoulders and weathered dashed centerline.
+	// Wet monsoon Kerala asphalt road with red laterite mud shoulders and white-yellow lane markings.
 	float road_mask = COLOR.b;
 	float gravel_band = smoothstep(0.04, 0.24, road_mask) * (1.0 - smoothstep(0.32, 0.44, road_mask));
 	float asphalt_mask = smoothstep(0.32, 0.42, road_mask);
 	vec3 road_tex = texture(road_map, UV * 0.48).rgb;
-	vec3 gravel_col = mix(dark_mud * 0.95, road_tex * vec3(0.56, 0.53, 0.49), 0.65) * mix(0.88, 1.12, detail);
-	vec3 asphalt_col = road_tex * vec3(0.24, 0.25, 0.27) * mix(0.86, 1.10, micro);
+	vec3 gravel_col = mix(laterite_earth * 1.04, road_tex * vec3(0.68, 0.42, 0.30), 0.48) * mix(0.88, 1.12, detail);
+	vec3 asphalt_col = road_tex * vec3(0.22, 0.23, 0.25) * mix(0.86, 1.10, micro);
 	float dash = step(0.45, fract((UV.x + UV.y) * 0.16));
 	float stripe = smoothstep(0.945, 0.985, road_mask) * dash * smoothstep(0.30, 0.72, micro);
-	asphalt_col = mix(asphalt_col, vec3(0.68, 0.55, 0.26), stripe * 0.78);
+	asphalt_col = mix(asphalt_col, vec3(0.82, 0.76, 0.54), stripe * 0.82);
 	vec3 road_norm_sample = texture(road_normal, UV * 0.55).rgb;
 
 	vec3 surface_albedo = mix(soil_albedo, gravel_col, gravel_band);

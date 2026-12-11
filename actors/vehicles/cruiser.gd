@@ -43,6 +43,9 @@ const HULL_HEIGHT := 1.06
 const HULL_SIZE := Vector3(1.84, 0.96, 3.92)
 const SEAT := Vector3(-0.43, 0.0, 0.20)
 const DRIVER_HIPS := Vector3(-0.43, 0.95, 0.35)
+const COPILOT_SEAT := Vector3(0.45, 0.0, 0.20)
+const COPILOT_HIPS := Vector3(0.45, 0.95, 0.35)
+const COPILOT_VIEW_OFFSET := Vector3(0.45, 1.68, 0.16)
 const WHEEL_CENTER := Vector3(-0.425, 1.40, -0.06)
 const DOOR := Vector3(-1.08, 0.92, 0.21)
 const PASSENGER := Vector3(0.51, 0.87, 0.34)
@@ -55,6 +58,8 @@ const ORBIT_PIVOT := Vector3(0.0, 1.95, 0.0)
 const COCKPIT_OFFSET := Vector3(-0.43, 1.72, 0.14)
 
 var occupied := false
+@export var ai_controlled := false
+@export var hull_tint := Color.WHITE
 ## Signed forward speed in m/s (positive = forward).
 var speed := 0.0
 var steering_pose := 0.0
@@ -103,6 +108,8 @@ var _fire_source: Node3D
 var _wreck_burn_timer := 0.0
 var _hull_mats: Array[StandardMaterial3D] = []
 var _hit_audio_cd := 0.0
+var _flood_depth := 0.0
+var _wake_fx: GPUParticles3D
 
 func _ready() -> void:
 	collision_layer = Layers.VEHICLE | Layers.WORLD
@@ -139,6 +146,9 @@ func _ready() -> void:
 	visual.add_child(exterior)
 	add_child(visual)
 	_collect_hull_materials(exterior)
+	if hull_tint != Color.WHITE:
+		for mat in _hull_mats:
+			mat.albedo_color = mat.albedo_color * hull_tint
 	_fire_source = Node3D.new()
 	_fire_source.name = "VehicleFireSource"
 	_fire_source.position = Vector3(0.0, 0.9, -0.4)
@@ -152,7 +162,8 @@ func _ready() -> void:
 		_wheel_rest_y.append(mesh_wheel.position.y if mesh_wheel != null else wheel_radius)
 	_build_physics_wheels()
 	brake = parking_brake
-	_setup_cameras()
+	if not ai_controlled:
+		_setup_cameras()
 	for x in [-0.72, 0.72]:
 		var lamp := SpotLight3D.new()
 		lamp.position = Vector3(x, 1.03, -2.05)
@@ -225,11 +236,13 @@ func _ready() -> void:
 	if DisplayServer.get_name() != "headless":
 		engine = AudioStreamPlayer3D.new()
 		engine.stream = _engine_sample()
-		engine.volume_db = -23.0
+		engine.volume_db = -27.0 if ai_controlled else -23.0
+		if ai_controlled:
+			engine.max_distance = 52.0
 		add_child(engine)
 		bump_sound = AudioStreamPlayer3D.new()
 		bump_sound.stream = _bump_sample()
-		bump_sound.volume_db = -11.0
+		bump_sound.volume_db = -14.0 if ai_controlled else -11.0
 		add_child(bump_sound)
 
 ## One VehicleWheel3D per model wheel, placed where the model's wheel sits.
@@ -263,6 +276,7 @@ func _physics_process(delta: float) -> void:
 	_update_wheels(delta)
 	_stabilize_chassis()
 	_hit_audio_cd = maxf(0.0, _hit_audio_cd - delta)
+	_update_flood_drag()
 	_update_fire_and_health(delta)
 	if destroyed or not occupied:
 		engine_force = 0.0
@@ -282,10 +296,10 @@ func _check_small_trees() -> void:
 	var flat_vel := Vector3(linear_velocity.x, 0.0, linear_velocity.z)
 	if flat_vel.length_squared() < 0.36:
 		return
-	var session: Node = get_parent()
-	if session == null:
+	var parent_node: Node = get_parent()
+	if parent_node == null:
 		return
-	var world: Variant = session.get("world")
+	var world: Variant = parent_node if parent_node is World else parent_node.get("world")
 	if world == null or not world.has_method("knock_down_small_trees"):
 		return
 	var hits: int = world.knock_down_small_trees(
@@ -304,7 +318,7 @@ func _check_small_trees() -> void:
 		_hit_audio_cd = 0.16
 
 func _process(delta: float) -> void:
-	if not occupied:
+	if not occupied or ai_controlled:
 		return
 	_mouse_idle += delta
 	# Use physics-interpolated transform and keep chase rig upright so there is zero 60Hz judder or horizon tilt.
@@ -421,13 +435,15 @@ func drive(delta: float, steering_input: float, throttle: float, braking: bool) 
 		sleeping = false
 	var steer_rate := 12.0 if absf(steering_input) < 0.05 else 9.0
 	steering_pose = lerpf(steering_pose, steering_input, minf(1.0, delta * steer_rate))
-	var limit := top_speed if throttle >= 0.0 else reverse_speed
+	var flood_scale := lerpf(1.0, 0.36, clampf(_flood_depth / 0.42, 0.0, 1.0)) if _flood_depth > 0.05 else 1.0
+	var limit := (top_speed if throttle >= 0.0 else reverse_speed) * flood_scale
+	var eff_power := engine_power * lerpf(1.0, 0.60, clampf(_flood_depth / 0.42, 0.0, 1.0)) if _flood_depth > 0.05 else engine_power
 	var opposing := absf(speed) > 0.45 and speed * throttle < 0.0
 	if braking or opposing:
 		engine_force = 0.0
 		brake = minf(brake_force, absf(speed) * 24.0) if absf(speed) < 2.0 else brake_force
 	elif absf(throttle) > 0.01 and absf(speed) < limit:
-		engine_force = engine_sign * throttle * engine_power
+		engine_force = engine_sign * throttle * eff_power
 		brake = 0.0
 	else:
 		engine_force = 0.0
@@ -596,7 +612,7 @@ func set_occupied(value: bool) -> void:
 			engine.play()
 		else:
 			engine.stop()
-	if occupied:
+	if occupied and not ai_controlled:
 		_chase_yaw = rotation.y
 		_chase_pitch = REAR_PITCH
 		_chase_pos = global_position + ORBIT_PIVOT
@@ -643,11 +659,42 @@ func seat_position() -> Vector3:
 func driver_frame() -> Transform3D:
 	return get_global_transform_interpolated() * Transform3D(Basis.IDENTITY, DRIVER_HIPS)
 
+func copilot_frame() -> Transform3D:
+	return get_global_transform_interpolated() * Transform3D(Basis.IDENTITY, COPILOT_HIPS)
+
+func copilot_seat_position() -> Vector3:
+	return to_global(COPILOT_SEAT)
+
+func copilot_view_transform() -> Transform3D:
+	var interp := get_global_transform_interpolated()
+	var flat_fwd := Vector3(-interp.basis.z.x, 0.0, -interp.basis.z.z)
+	if flat_fwd.length_squared() < 0.001:
+		flat_fwd = Vector3.FORWARD
+	else:
+		flat_fwd = flat_fwd.normalized()
+	var horizon := Basis.looking_at(flat_fwd, Vector3.UP)
+	return Transform3D(horizon, interp * COPILOT_VIEW_OFFSET)
+
 func passenger_frame() -> Transform3D:
 	return get_global_transform_interpolated() * Transform3D(Basis.IDENTITY, PASSENGER)
 
 func driver_wheel() -> Vector3:
 	return WHEEL_CENTER - DRIVER_HIPS
+
+func copilot_exit_position(body: CollisionShape3D, player_rid: RID) -> Vector3:
+	for offset in [Vector3(1.62, 0, 0.20), Vector3(-1.62, 0, 0.20), Vector3(0, 0, 2.78)]:
+		var ground := _ground_below(to_global(offset))
+		if ground.is_empty():
+			continue
+		var candidate: Vector3 = ground.position + Vector3.UP * 0.06
+		var query := PhysicsShapeQueryParameters3D.new()
+		query.shape = body.shape
+		query.transform = Transform3D(Basis.IDENTITY, candidate + body.position)
+		query.collision_mask = Layers.WORLD | Layers.ENEMY
+		query.exclude = [player_rid, get_rid()]
+		if get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty():
+			return candidate
+	return Vector3.INF
 
 ## A free spot beside the car for the driver to step out, found with a shape query.
 func exit_position(body: CollisionShape3D, player_rid: RID) -> Vector3:
@@ -870,3 +917,50 @@ func _bump_sample() -> AudioStreamWAV:
 	stream.mix_rate = SAMPLE_RATE
 	stream.data = data
 	return stream
+
+func _update_flood_drag() -> void:
+	var parent_node: Node = get_parent()
+	var world: Variant = parent_node if parent_node is World else (parent_node.get("world") if parent_node != null else null)
+	if world == null or not world.has_method("flood_depth_at"):
+		_flood_depth = 0.0
+	else:
+		_flood_depth = float(world.call("flood_depth_at", global_position))
+	var flat_vel := Vector3(linear_velocity.x, 0.0, linear_velocity.z)
+	var moving_in_water := _flood_depth > 0.05 and flat_vel.length_squared() > 0.09
+	if moving_in_water:
+		var drag_coeff := clampf(_flood_depth * 2.3, 0.0, 1.3) * mass * 0.45
+		apply_central_force(-flat_vel * drag_coeff)
+	if moving_in_water and absf(speed) > 0.85:
+		_ensure_wake_fx()
+		_wake_fx.emitting = true
+	elif _wake_fx != null:
+		_wake_fx.emitting = false
+
+func _ensure_wake_fx() -> void:
+	if _wake_fx != null:
+		return
+	var proc := ParticleProcessMaterial.new()
+	proc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	proc.emission_box_extents = Vector3(0.95, 0.08, 1.8)
+	proc.direction = Vector3(0.0, 1.0, 0.0)
+	proc.spread = 48.0
+	proc.initial_velocity_min = 0.9
+	proc.initial_velocity_max = 2.1
+	proc.gravity = Vector3(0.0, -7.5, 0.0)
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(0.76, 0.84, 0.82, 0.55)
+	mat.roughness = 0.35
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.22, 0.22)
+	quad.material = mat
+	_wake_fx = GPUParticles3D.new()
+	_wake_fx.name = "FloodWake"
+	_wake_fx.amount = 36
+	_wake_fx.lifetime = 0.55
+	_wake_fx.local_coords = false
+	_wake_fx.position = Vector3(0.0, 0.28, 0.0)
+	_wake_fx.process_material = proc
+	_wake_fx.draw_pass_1 = quad
+	_wake_fx.emitting = false
+	visual.add_child(_wake_fx)

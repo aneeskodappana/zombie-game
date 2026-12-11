@@ -46,4 +46,14 @@ Warzombie F Pedroso (infected-warzombie.glb), Zombiegirl W Kurniawan
 Yaku J Ignite (infected-yaku.glb), Pumpkinhulk L Shaw
 (infected-pumpkinhulk.glb), Prisoner B Styperek (infected-prisoner.glb),
 Skeletonzombie T Avelange (infected-skeletonzombie.glb), Parasite L Starkie
-(infected-parasite.glb), and Romero (infected-romero.glb).
+(infected-parasite.glb), Romero (infected-romero.glb), Girlscout T Masuyama
+(infected-girlscout.glb), Mremireh O Desbiens (infected-mremireh.glb),
+Whiteclown N Hallin (infected-whiteclown.glb), and Maw J Laygo
+(infected-maw.glb).
+
+Full Mixamo Scary Zombie Pack & Not So Scary Zombie Pack animation library
+(idles, walks, runs, crawls, screams, attacks, bites, hit reactions,
+stumbles, deaths, and stand-ups): res://art/characters/mixamo-zombie-anims.glb.
+
+Village elder (village-elder.glb) and village gentleman (village-gentleman.glb):
+user-supplied Meshy AI models, mesh/texture optimized for Blackpine Ridge.

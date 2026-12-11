@@ -83,6 +83,7 @@ func set_time_of_day(minutes: float) -> void:
 	_sky_env.fog_light_color = Color("#162130").lerp(Color("#7b8fa8"), day_t)
 
 func step(delta: float) -> void:
+	super.step(delta)
 	var session := get_parent()
 	if session == null:
 		return
@@ -320,7 +321,21 @@ func _build_ranger_cabin() -> void:
 	_box(Vector3(4.4, 2.0, 0), Vector3(0.30, 3.6, 9.0), _wood_mat, cabin, true)
 	_box(Vector3(-2.6, 2.0, 4.4), Vector3(3.6, 3.6, 0.30), _wood_mat, cabin, true)
 	_box(Vector3(2.6, 2.0, 4.4), Vector3(3.6, 3.6, 0.30), _wood_mat, cabin, true)
+	_box(Vector3(0, 3.225, 4.4), Vector3(1.60, 1.15, 0.30), _wood_mat, cabin, true)
 	_box(Vector3(0, 4.0, 0), Vector3(9.8, 0.35, 9.8), _steel_mat, cabin, true)
+	var cabin_door: Node3D = HINGED_DOOR.new()
+	cabin_door.name = "door_ranger_cabin"
+	cabin_door.position = Vector3(0.0, 0.30, 4.4)
+	cabin.add_child(cabin_door)
+	cabin_door.setup(self, {
+		"id": &"door_ranger_cabin",
+		"label": "Ranger Cabin door",
+		"width": 1.54,
+		"height": 2.35,
+		"style": "shed",
+		"swing_into_neg_z": true,
+	}, {"wood": _wood_mat, "hardwood": _wood_mat, "steel": _steel_mat, "brushed_steel": _steel_mat, "rust": _steel_mat})
+	register_door(cabin_door)
 	var warm := OmniLight3D.new()
 	warm.position = Vector3(0, 3.2, 0)
 	warm.light_color = Color("#ffbe76")

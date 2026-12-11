@@ -12,6 +12,7 @@ const ROSTER_SCRIPT := preload("res://core/companion_roster.gd")
 const INVESTIGATION_SCRIPT := preload("res://core/investigation_manager.gd")
 const RESCUE_ANIMAL_SCRIPT := preload("res://actors/wildlife/rescue_animal.gd")
 const HUMAN_ALLY_SCRIPT := preload("res://actors/companion/human_ally.gd")
+const SURVIVOR_NPC_SCRIPT := preload("res://actors/companion/survivor_npc.gd")
 const SAVE_MANAGER := preload("res://core/save_manager.gd")
 
 ## The world to play. Swap this for another world scene to change levels.
@@ -21,6 +22,7 @@ const SAVE_MANAGER := preload("res://core/save_manager.gd")
 	preload("res://items/data/revolver.tres"),
 	preload("res://items/data/sniper.tres"),
 	preload("res://items/data/crossbow.tres"),
+	preload("res://items/data/flamethrower.tres"),
 ]
 @export var spawn_vehicle := true
 @export var spawn_companion := true
@@ -67,8 +69,40 @@ var feedback: Node3D
 var cruiser: Cruiser
 var dog: Companion
 var ally: Node3D
+var survivor_neighbors: Array[Node3D] = []
+var neighbor_cruisers: Array[Cruiser] = []
+var manning_mg := false
+var mg_loaded := 500
+var mg_reserve := 2500
+var mg_cooldown := 0.0
+var mg_reloading := 0.0
+var mg_yaw := 0.0
+var mg_pitch := -0.14
+var mg_recoil := 0.0
+var mg_camera: Camera3D
+var copilot_car: Cruiser = null
+var copilot_driver: Node3D = null
+var copilot_cockpit := false
+var copilot_camera: Camera3D
+var _copilot_yaw := 0.0
+var _copilot_pitch := -0.18
 var current_world_path := "res://worlds/blackpine/blackpine.tscn"
 var _stealth_target: Enemy = null
+var cine_camera: Camera3D
+var cine_active := false
+var cine_letterbox := 0.0
+var cine_flash := 0.0
+var _cine_timer := 0.0
+var _cine_duration := 1.25
+var _cine_cooldown := 0.0
+var _cine_target: Enemy = null
+var _cine_focus := Vector3.ZERO
+var _cine_cam_start := Vector3.ZERO
+var _cine_cam_end := Vector3.ZERO
+var _cine_return_cam: Camera3D = null
+var _slowmo_timer := 0.0
+var _slowmo_duration := 0.0
+var _last_real_usec := 0
 
 func _ready() -> void:
 	if world_scene != null and not world_scene.resource_path.is_empty():
@@ -107,6 +141,24 @@ func _ready() -> void:
 		dog.name = "Companion"
 		_place(dog, world.marker(^"CompanionStart"))
 		add_child(dog)
+	_spawn_neighbor_survivors()
+	mg_camera = Camera3D.new()
+	mg_camera.name = "WatchtowerMGCamera"
+	mg_camera.fov = 66.0
+	mg_camera.near = 0.08
+	add_child(mg_camera)
+	copilot_camera = Camera3D.new()
+	copilot_camera.name = "CopilotCamera"
+	copilot_camera.fov = 74.0
+	copilot_camera.near = 0.08
+	copilot_camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	add_child(copilot_camera)
+	cine_camera = Camera3D.new()
+	cine_camera.name = "CinematicShotCamera"
+	cine_camera.fov = 46.0
+	cine_camera.near = 0.08
+	cine_camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	add_child(cine_camera)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	for list in [world.wave_enemies, world.roaming_enemies]:
 		for kind in list:
@@ -122,11 +174,17 @@ func _place(node: Node3D, at: Node3D) -> void:
 func driving() -> bool:
 	return cruiser != null and cruiser.occupied
 
+func riding_copilot() -> bool:
+	return copilot_car != null and is_instance_valid(copilot_car)
+
 func ui_modal_open() -> bool:
 	return has_node("HUD") and $HUD.has_method("is_modal_open") and $HUD.is_modal_open()
 
 func blocked() -> bool:
 	return down or guide or mouse_released or eli.face_camera.current or ui_modal_open()
+
+func _exit_tree() -> void:
+	Engine.time_scale = 1.0
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and is_node_ready():
@@ -135,6 +193,15 @@ func _notification(what: int) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 func _input(event: InputEvent) -> void:
+	if cine_active and _cine_timer >= 0.18:
+		if event is InputEventMouseButton and event.pressed:
+			_end_cinematic_shot()
+			get_viewport().set_input_as_handled()
+			return
+		elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode in [KEY_SPACE, KEY_ESCAPE]:
+			_end_cinematic_shot()
+			get_viewport().set_input_as_handled()
+			return
 	if event.is_action_pressed("fullscreen") and DisplayServer.get_name() != "headless":
 		var is_fullscreen := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if is_fullscreen else DisplayServer.WINDOW_MODE_FULLSCREEN)
@@ -154,13 +221,13 @@ func _input(event: InputEvent) -> void:
 			$HUD.close_modals()
 			get_viewport().set_input_as_handled()
 		return
-	elif not driving() and not down and not guide and event.is_action_pressed("face_inspect"):
+	elif not driving() and not riding_copilot() and not manning_mg and not down and not guide and event.is_action_pressed("face_inspect"):
 		eli.set_face_view(not eli.face_camera.current)
 		mouse_released = false
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		fire_pending = false
 		get_viewport().set_input_as_handled()
-	elif not driving() and not down and not guide and not mouse_released and not eli.face_camera.current and event.is_action_pressed("vehicle_view"):
+	elif not driving() and not riding_copilot() and not manning_mg and not down and not guide and not mouse_released and not eli.face_camera.current and event.is_action_pressed("vehicle_view"):
 		eli.toggle_first_person()
 		rules.say("First-person view." if eli.first_person else "Third-person view.")
 		get_viewport().set_input_as_handled()
@@ -187,6 +254,19 @@ func _input(event: InputEvent) -> void:
 		guide = false
 		mouse_released = true
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	elif riding_copilot() and not blocked():
+		if event.is_action_pressed("vehicle_view"):
+			copilot_cockpit = not copilot_cockpit
+			get_viewport().set_input_as_handled()
+		elif event is InputEventMouseMotion:
+			_copilot_yaw = wrapf(_copilot_yaw - event.relative.x * 0.0024, -PI, PI)
+			_copilot_pitch = clampf(_copilot_pitch - event.relative.y * 0.0022, -0.75, 0.35)
+			get_viewport().set_input_as_handled()
+	elif manning_mg and not blocked():
+		if event is InputEventMouseMotion:
+			mg_yaw = clampf(mg_yaw - event.relative.x * 0.0022, -2.15, 2.15)
+			mg_pitch = clampf(mg_pitch - event.relative.y * 0.0020, -0.74, 0.36)
+			get_viewport().set_input_as_handled()
 	elif driving() and not blocked():
 		if event.is_action_pressed("vehicle_view"):
 			cruiser.toggle_view()
@@ -257,6 +337,12 @@ func _physics_process(delta: float) -> void:
 	if driving():
 		_drive(delta)
 		return
+	if riding_copilot():
+		_step_copilot(delta)
+		return
+	if manning_mg:
+		_step_watchtower_mg(delta, request_fire)
+		return
 	if is_instance_valid(dog) and not dog.dead:
 		if Input.is_action_just_pressed("dog_command"):
 			dog.waiting = not dog.waiting
@@ -266,6 +352,7 @@ func _physics_process(delta: float) -> void:
 			rules.say("Scout growls softly — infected nearby (%dm)!" % int(round(dog.nearest_threat_dist)))
 	if is_instance_valid(ally):
 		ally.call("step", delta, eli.global_position, zombies, feedback, false)
+	_step_neighbor_survivors(delta)
 	_update_interaction()
 	if Input.is_action_just_pressed("interact") and not eligible.is_empty():
 		if eligible == &"cruiser":
@@ -273,6 +360,10 @@ func _physics_process(delta: float) -> void:
 			return
 		elif eligible == &"human_ally_care":
 			interact_human_ally()
+		elif String(eligible).begins_with("neighbor_"):
+			_interact_neighbor(String(eligible).substr(9))
+		elif String(eligible).begins_with("copilot_"):
+			_enter_copilot_by_name(String(eligible).substr(8))
 		elif eligible == &"stealth_takedown":
 			_perform_stealth_takedown()
 		elif not world.try_interact(eligible, self):
@@ -302,17 +393,24 @@ func _physics_process(delta: float) -> void:
 		rules._start_reload()
 		if before <= 0.0 and rules.reloading > 0 and DisplayServer.get_name() != "headless":
 			feedback.reload.play()
-	if request_fire:
+	var hold_flame := eli.equipped and current_weapon().uses_flamethrower_model and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+	if request_fire or hold_flame:
 		_fire()
 	if Input.is_action_just_pressed("wait_sun") and eligible == &"charger":
 		_skip_to_sun()
 	_update_patrol(delta)
 
 func _process(delta: float) -> void:
+	_step_cinematic(delta)
 	if driving():
 		eli.actor.drive_pose(cruiser.driver_frame(), cruiser.driver_wheel(), cruiser.steering_pose, delta)
 		if is_instance_valid(dog) and not dog.dead and dog.riding:
 			dog.ride(cruiser.passenger_frame())
+	elif riding_copilot():
+		eli.actor.passenger_pose(copilot_car.copilot_frame(), delta)
+		_sync_copilot_camera()
+		if is_instance_valid(dog) and not dog.dead and dog.riding:
+			dog.ride(copilot_car.passenger_frame())
 
 func _drive(delta: float) -> void:
 	var steering := Input.get_axis("walk_left", "walk_right")
@@ -325,6 +423,7 @@ func _drive(delta: float) -> void:
 		dog.follow(delta, eli.global_position)
 	if is_instance_valid(ally):
 		ally.call("step", delta, eli.global_position, zombies, feedback, true)
+	_step_neighbor_survivors(delta)
 	if Input.is_action_just_pressed("torch"):
 		rules.say(cruiser.cycle_headlights())
 	if Input.is_action_just_pressed("interact"):
@@ -359,7 +458,7 @@ func _equip_slot(slot: int) -> void:
 	rules.loaded = weapon_ammo[slot].x
 	rules.reserve = weapon_ammo[slot].y
 	eli.reset_scope_zoom()
-	eli.actor.use_weapon_kind(weapon.uses_revolver_model, weapon.uses_sniper_model, weapon.uses_crossbow_model)
+	eli.actor.use_weapon_kind(weapon.uses_revolver_model, weapon.uses_sniper_model, weapon.uses_crossbow_model, weapon.uses_flamethrower_model)
 
 func weapon_reserve(slot: int) -> int:
 	if slot == weapon_slot:
@@ -391,9 +490,13 @@ func _fire() -> void:
 	var weapon := current_weapon()
 	rules.cooldown = weapon.cooldown
 	if rules.loaded <= 0:
+		rules.cooldown = maxf(weapon.cooldown, 0.35)
 		if DisplayServer.get_name() != "headless":
 			feedback.dry.play()
-		rules.say("Empty. R to reload." if rules.reserve > 0 else "No ammunition left.")
+		if weapon.uses_flamethrower_model:
+			rules.say("Tank empty. R to refuel." if rules.reserve > 0 else "No fuel left.")
+		else:
+			rules.say("Empty. R to reload." if rules.reserve > 0 else "No ammunition left.")
 		return
 	rules.loaded -= 1
 	shots_fired += 1
@@ -411,30 +514,78 @@ func _fire() -> void:
 		noise_time = 0.0
 		rules.say("Friendly fire disabled — animals are never targets.")
 		return
+	var muzzle: Vector3 = eli.muzzle_position()
+	eli.fire_flash()
+	if not weapon.uses_flamethrower_model:
+		var shot_trauma := 0.34 if weapon.uses_sniper_model else (0.18 if weapon.uses_revolver_model else 0.12)
+		var shot_fov := 3.4 if weapon.uses_sniper_model else (1.8 if weapon.uses_revolver_model else 1.2)
+		eli.add_shot_impulse(shot_trauma, shot_fov)
+	if not weapon.quiet:
+		world.alert_wildlife(eli.global_position, 38.0)
+	if weapon.uses_flamethrower_model:
+		_fire_flamethrower(weapon, eye, forward, far_point, muzzle)
+		return
 	var aim_hit := _shot_ray(eye, far_point, Layers.SHOTS)
 	if aim_hit.is_empty():
 		var assisted := _target_near_crosshair(camera, center, eye, weapon.range_m)
 		if not assisted.is_empty():
 			aim_hit = assisted
 	var aim_at: Vector3 = aim_hit.position if not aim_hit.is_empty() else far_point
-	var muzzle: Vector3 = eli.muzzle_position()
-	eli.fire_flash()
-	if not weapon.quiet:
-		world.alert_wildlife(eli.global_position, 38.0)
 	var revolver := weapon.uses_revolver_model
 	var sniper := weapon.uses_sniper_model
+	var crossbow := weapon.uses_crossbow_model
 	var guard := _shot_ray(eli.eyes.global_position, muzzle, Layers.SOLID | Layers.BARS)
 	if not guard.is_empty():
-		feedback.fired(eli.eyes.global_position, guard.position, revolver, sniper)
+		feedback.fired(eli.eyes.global_position, guard.position, revolver, sniper, crossbow)
 		feedback.impact(guard.position, guard.normal, false)
 		return
 	var obstruction := _shot_ray(muzzle, aim_at, Layers.SOLID | Layers.BARS)
 	if not obstruction.is_empty() and muzzle.distance_to(obstruction.position) < muzzle.distance_to(aim_at) - 0.044:
 		aim_hit = obstruction
 		aim_at = obstruction.position
-	feedback.fired(muzzle, aim_at, revolver, sniper)
+	feedback.fired(muzzle, aim_at, revolver, sniper, crossbow)
 	if not aim_hit.is_empty():
 		_apply_bullet_hit(aim_hit, weapon.damage, weapon.uses_crossbow_model)
+
+func _fire_flamethrower(weapon: WeaponData, eye: Vector3, forward: Vector3, far_point: Vector3, muzzle: Vector3) -> void:
+	var guard := _shot_ray(eli.eyes.global_position, muzzle, Layers.SOLID | Layers.BARS)
+	if not guard.is_empty():
+		var guard_dir := (muzzle - eli.eyes.global_position).normalized()
+		feedback.flame_burst(eli.eyes.global_position, guard_dir, eli.eyes.global_position.distance_to(guard.position))
+		return
+	var aim_hit := _shot_ray(eye, far_point, Layers.SOLID | Layers.BARS)
+	var target_pt: Vector3 = aim_hit.position if not aim_hit.is_empty() else far_point
+	var stream_dir := (target_pt - muzzle).normalized()
+	if stream_dir.length_squared() < 0.01:
+		stream_dir = forward
+	var obstruction := _shot_ray(muzzle, muzzle + stream_dir * weapon.range_m, Layers.SOLID | Layers.BARS)
+	var stream_len: float = weapon.range_m if obstruction.is_empty() else muzzle.distance_to(obstruction.position)
+	feedback.flame_burst(muzzle, stream_dir, stream_len)
+	for walker in zombies.duplicate():
+		if not is_instance_valid(walker) or walker.is_in_group("corpses") or walker.health.is_dead():
+			continue
+		var hit_pos: Vector3 = walker.global_position + Vector3.UP * 0.95
+		var to_enemy := hit_pos - muzzle
+		if to_enemy.length() > stream_len + 0.65:
+			continue
+		var along := to_enemy.dot(stream_dir)
+		if along < -0.25:
+			continue
+		var perp := (to_enemy - stream_dir * along).length()
+		var max_radius := 0.72 + clampf(along, 0.0, weapon.range_m) * 0.24
+		if perp > max_radius:
+			continue
+		if not _shot_ray(muzzle, hit_pos, Layers.SOLID | Layers.BARS).is_empty():
+			continue
+		walker.ignite(6.0, true)
+		var last_hit := float(walker.get_meta("_flame_hit_at", -10.0))
+		if session_elapsed - last_hit >= 0.32:
+			walker.set_meta("_flame_hit_at", session_elapsed)
+			var will_die: bool = weapon.damage >= walker.health.current
+			hit_feedback = 0.20
+			hit_kind = 2 if will_die else 1
+			walker.react_to_hit(hit_pos, stream_dir, false, will_die)
+			_damage_infected(walker, weapon.damage, hit_pos, stream_dir, false, false)
 
 func _animal_ray(from: Vector3, to: Vector3) -> Dictionary:
 	var query := PhysicsRayQueryParameters3D.create(from, to, Layers.ANIMAL, [eli.get_rid()])
@@ -462,15 +613,25 @@ func _apply_bullet_hit(hit: Dictionary, damage: int, is_bolt := false) -> void:
 	var collider: Node3D = hit.collider
 	var walker := _infected_hit(collider)
 	if walker != null:
-		var headshot := walker.is_headshot(hit.position, collider)
+		var direct_headshot := walker.is_headshot(hit.position, collider)
+		var random_headshot := false
+		if not direct_headshot:
+			var w := current_weapon()
+			var crit_chance := 0.16 if manning_mg else (0.30 if (w.uses_sniper_model or w.uses_crossbow_model) else 0.22)
+			if eli.aiming and not manning_mg:
+				crit_chance += 0.08
+			random_headshot = randf() < crit_chance
+		var headshot := direct_headshot or random_headshot
 		var dealt := walker.health.current if headshot else damage
 		var will_die := dealt >= walker.health.current
 		hit_feedback = 0.28 if (headshot or will_die) else 0.20
 		hit_kind = 2 if (headshot or will_die) else 1
-		var hit_pos: Vector3 = hit.position
+		var hit_pos: Vector3 = walker.to_global(walker._head_local_center()) if random_headshot else hit.position
 		var bullet_dir: Vector3 = (hit_pos - eli.eyes.global_position).normalized()
 		walker.react_to_hit(hit_pos, bullet_dir, headshot, will_die)
-		_damage_infected(walker, dealt, hit_pos, hit.normal, false, headshot)
+		_damage_infected(walker, dealt, hit_pos, bullet_dir, false, headshot, random_headshot)
+		if headshot or (will_die and (current_weapon().uses_sniper_model or current_weapon().uses_crossbow_model)):
+			_trigger_cinematic_shot(walker, hit_pos, bullet_dir, headshot, will_die)
 		if is_bolt and will_die and randf() < 0.70:
 			rules.reserve += 1
 			rules.say("Silent hit — crossbow bolt recovered.")
@@ -505,7 +666,7 @@ func _cruiser_hit(walker: Node3D, at: Vector3, direction: Vector3, impact_speed:
 	walker.knock_down(direction)
 	_damage_infected(walker, 2 if impact_speed >= 6.6 else 1, at, direction, true)
 
-func _damage_infected(walker: Enemy, amount: int, at: Vector3, direction: Vector3, vehicle := false, headshot := false) -> void:
+func _damage_infected(walker: Enemy, amount: int, at: Vector3, direction: Vector3, vehicle := false, headshot := false, random_headshot := false) -> void:
 	if not walker.is_in_group("wanderers"):
 		return
 	feedback.blood(at, direction, vehicle, headshot)
@@ -515,7 +676,109 @@ func _damage_infected(walker: Enemy, amount: int, at: Vector3, direction: Vector
 	infected_downed += 1
 	zombies.erase(walker)
 	feedback.blood_stain(walker.global_position + walker.global_basis.z * 0.38 + Vector3.UP * 0.22, 1.35 if headshot else 1.1)
-	rules.say("Headshot." if headshot else "Infected down.")
+	if random_headshot:
+		rules.say("Critical headshot!")
+	else:
+		rules.say("Headshot." if headshot else "Infected down.")
+
+func _trigger_cinematic_shot(walker: Enemy, hit_pos: Vector3, bullet_dir: Vector3, headshot: bool, will_die: bool) -> void:
+	var shooter_pos := mg_camera.global_position if manning_mg else eli.eyes.global_position
+	var shot_dist := shooter_pos.distance_to(hit_pos)
+	if shot_dist < 12.0:
+		return
+	cine_flash = 0.90 if headshot else 0.45
+	feedback.play_cine_impact(headshot)
+	eli.add_shot_impulse(0.32 if headshot else 0.20, -3.2 if headshot else -1.8)
+	if not will_die or down or driving() or riding_copilot() or blocked():
+		return
+	if not cine_active and _cine_cooldown <= 0.0 and is_instance_valid(cine_camera):
+		var side_ref := bullet_dir.cross(Vector3.UP)
+		if side_ref.length_squared() < 0.01:
+			side_ref = Vector3.RIGHT
+		else:
+			side_ref = side_ref.normalized()
+		var side_sign := 1.0 if randf() < 0.5 else -1.0
+		var chosen_start := Vector3.ZERO
+		var chosen_end := Vector3.ZERO
+		var space := get_world_3d().direct_space_state
+		for s: float in [side_sign, -side_sign]:
+			var candidate_start: Vector3 = hit_pos - bullet_dir * 3.15 + side_ref * (1.15 * s) + Vector3.UP * 0.48
+			var candidate_end: Vector3 = hit_pos - bullet_dir * 1.55 + side_ref * (0.78 * s) + Vector3.UP * 0.22
+			var q := PhysicsRayQueryParameters3D.create(hit_pos, candidate_start, Layers.SOLID, [eli.get_rid()])
+			var ray_hit := space.intersect_ray(q)
+			if ray_hit.is_empty():
+				chosen_start = candidate_start
+				chosen_end = candidate_end
+				break
+			elif hit_pos.distance_to(ray_hit.position) >= 1.8:
+				chosen_start = ray_hit.position + (hit_pos - ray_hit.position).normalized() * 0.35
+				chosen_end = hit_pos.lerp(chosen_start, 0.55)
+				break
+		if chosen_start != Vector3.ZERO:
+			_cine_return_cam = get_viewport().get_camera_3d()
+			_cine_target = walker
+			_cine_focus = hit_pos
+			_cine_cam_start = chosen_start
+			_cine_cam_end = chosen_end
+			_cine_duration = 1.25
+			_cine_timer = 0.0
+			_cine_cooldown = 5.5
+			cine_active = true
+			cine_camera.global_position = _cine_cam_start
+			cine_camera.fov = 48.0
+			cine_camera.look_at(_cine_focus, Vector3.UP)
+			cine_camera.make_current()
+			Engine.time_scale = 0.22
+			return
+	_slowmo_duration = 0.28
+	_slowmo_timer = 0.28
+	Engine.time_scale = 0.38
+
+func _step_cinematic(delta: float) -> void:
+	var now_usec := Time.get_ticks_usec()
+	var real_dt := clampf((now_usec - _last_real_usec) / 1000000.0, 0.0, 0.05) if _last_real_usec > 0 else delta
+	_last_real_usec = now_usec
+	_cine_cooldown = maxf(0.0, _cine_cooldown - real_dt)
+	cine_flash = maxf(0.0, cine_flash - real_dt * 3.0)
+	if cine_active:
+		_cine_timer += real_dt
+		cine_letterbox = move_toward(cine_letterbox, 1.0, real_dt * 7.0)
+		var p := clampf(_cine_timer / maxf(_cine_duration, 0.01), 0.0, 1.0)
+		if is_instance_valid(_cine_target):
+			_cine_focus = _cine_focus.lerp(_cine_target.global_position + Vector3.UP * 1.05, minf(real_dt * 9.0, 1.0))
+		cine_camera.global_position = _cine_cam_start.lerp(_cine_cam_end, smoothstep(0.0, 1.0, p))
+		cine_camera.fov = lerpf(48.0, 38.0, p)
+		cine_camera.look_at(_cine_focus, Vector3.UP)
+		Engine.time_scale = lerpf(0.22, 1.0, smoothstep(0.68, 1.0, p))
+		if _cine_timer >= _cine_duration or down or blocked():
+			_end_cinematic_shot()
+	else:
+		cine_letterbox = move_toward(cine_letterbox, 0.0, real_dt * 5.5)
+		if _slowmo_timer > 0.0:
+			_slowmo_timer = maxf(0.0, _slowmo_timer - real_dt)
+			var frac := 1.0 - (_slowmo_timer / maxf(_slowmo_duration, 0.01))
+			Engine.time_scale = lerpf(0.38, 1.0, smoothstep(0.25, 1.0, frac))
+			if _slowmo_timer <= 0.0:
+				Engine.time_scale = 1.0
+		elif Engine.time_scale != 1.0:
+			Engine.time_scale = 1.0
+
+func _end_cinematic_shot() -> void:
+	if not cine_active:
+		Engine.time_scale = 1.0
+		_slowmo_timer = 0.0
+		return
+	cine_active = false
+	_cine_target = null
+	_slowmo_timer = 0.0
+	Engine.time_scale = 1.0
+	if is_instance_valid(_cine_return_cam):
+		_cine_return_cam.make_current()
+	elif manning_mg and is_instance_valid(mg_camera):
+		mg_camera.make_current()
+	elif is_instance_valid(eli) and is_instance_valid(eli.camera):
+		eli.camera.make_current()
+	_cine_return_cam = null
 
 # --- Interaction and vehicle -------------------------------------------------
 
@@ -536,24 +799,32 @@ func _update_interaction() -> void:
 		points[&"cruiser"] = cruiser.closest_entry_point(from)
 	if is_instance_valid(ally) and not driving():
 		points[&"human_ally_care"] = ally.global_position + Vector3.UP * 1.1
+	if not driving() and not riding_copilot():
+		for npc in survivor_neighbors:
+			if is_instance_valid(npc) and int(npc.get("state")) != 2:
+				points[StringName("neighbor_" + str(npc.get("character_kind")))] = npc.global_position + Vector3.UP * 1.1
+		for ncar in neighbor_cruisers:
+			if is_instance_valid(ncar) and not ncar.destroyed:
+				points[StringName("copilot_" + ncar.name)] = ncar.closest_entry_point(from)
 	for station in points:
 		var at: Vector3 = points[station]
 		var offset := at - from
 		var distance := offset.length()
 		var flat_off := Vector3(at.x - body_pos.x, 0.0, at.z - body_pos.z)
 		var flat_dist := flat_off.length()
-		var max_reach := 2.6 if station == &"cruiser" else interact_range
-		if station != &"cruiser" and distance > max_reach and flat_dist > max_reach * 0.90:
+		var is_car: bool = station == &"cruiser" or String(station).begins_with("copilot_")
+		var max_reach := 3.1 if String(station).begins_with("copilot_") else (2.6 if station == &"cruiser" else interact_range)
+		if not is_car and distance > max_reach and flat_dist > max_reach * 0.90:
 			continue
-		if station == &"cruiser" and flat_dist > max_reach:
+		if is_car and flat_dist > max_reach:
 			continue
 		if absf(at.y - body_pos.y) > 2.5:
 			continue
 		var dir3 := offset / maxf(distance, 0.001)
 		var dir2 := flat_off / maxf(flat_dist, 0.001)
 		var aim_dot := maxf(forward.dot(dir3), flat_forward.dot(dir2))
-		var touching: bool = flat_dist <= 1.15 or (station == &"cruiser" and flat_dist <= 1.35)
-		var very_close: bool = flat_dist <= 1.65 or (station == &"cruiser" and flat_dist <= 1.95)
+		var touching: bool = flat_dist <= 1.15 or (is_car and flat_dist <= 1.55)
+		var very_close: bool = flat_dist <= 1.65 or (is_car and flat_dist <= 2.15)
 		var min_dot := -1.0 if touching else (-0.35 if very_close else 0.05)
 		if aim_dot < min_dot:
 			continue
@@ -561,6 +832,9 @@ func _update_interaction() -> void:
 		var excl: Array[RID] = [eli.get_rid()]
 		if cruiser != null:
 			excl.append(cruiser.get_rid())
+		for ncar in neighbor_cruisers:
+			if is_instance_valid(ncar):
+				excl.append(ncar.get_rid())
 		query.exclude = excl
 		var obstruction := get_world_3d().direct_space_state.intersect_ray(query)
 		if not obstruction.is_empty() and from.distance_to(obstruction.position) < distance - 0.30:
@@ -581,10 +855,25 @@ func prompt() -> String:
 	var interact_txt := ""
 	if driving():
 		interact_txt = "F  Headlights     V  Cockpit     E  Get out" if absf(cruiser.speed) < 0.5 else "F  Headlights     V  Cockpit"
+	elif riding_copilot():
+		var dname := str(copilot_driver.get("survivor_name")) if is_instance_valid(copilot_driver) else "Driver"
+		interact_txt = "V  Passenger View     E  Get out (%s driving)" % dname
+	elif manning_mg:
+		interact_txt = "LMB  Hold Full-Auto     R  Reload Belt     E  Step Off Gun"
 	elif eligible == &"cruiser":
 		interact_txt = "E  Drive the cruiser"
+	elif String(eligible).begins_with("copilot_"):
+		var cname := String(eligible).substr(8)
+		var dlabel := "Lara Croft" if cname.find("Lara") != -1 else "Maya"
+		interact_txt = "E  Ride as co-passenger (%s's Cruiser)" % dlabel
 	elif eligible == &"human_ally_care" and is_instance_valid(ally):
 		interact_txt = str(ally.call("action_prompt"))
+	elif String(eligible).begins_with("neighbor_"):
+		var nkind := String(eligible).substr(9)
+		for npc in survivor_neighbors:
+			if is_instance_valid(npc) and str(npc.get("character_kind")) == nkind:
+				interact_txt = str(npc.call("action_prompt"))
+				break
 	elif eligible == &"stealth_takedown":
 		interact_txt = "E  Silent Takedown"
 	else:
@@ -640,6 +929,7 @@ func _damage_player(amount: float, notice := "") -> void:
 	rules.health = maxf(0.0, rules.health - amount)
 	eli.hurt = maxf(eli.hurt, 0.30)
 	if rules.health <= 0.0:
+		_end_cinematic_shot()
 		down = true
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	elif not notice.is_empty():
@@ -792,6 +1082,7 @@ func _spawn_enemy(kind: EnemyData, spawn: Vector3) -> void:
 	var walker := Enemy.new()
 	walker.data = kind
 	walker.breath_audio = feedback.growl
+	walker.breath_bank = feedback.zombie_voices
 	walker.floor_height = world.enemy_floor_height
 	walker.position = spawn
 	walker.died.connect(_on_enemy_died.bind(walker))
@@ -1054,12 +1345,17 @@ func _perform_stealth_takedown() -> void:
 	rules.say("Silent takedown.")
 
 func switch_world(scene_path: String, notice_msg := "") -> void:
+	_end_cinematic_shot()
 	var packed := load(scene_path) as PackedScene
 	if packed == null:
 		rules.say("Could not load area: " + scene_path)
 		return
 	if driving() and is_instance_valid(cruiser):
 		_force_exit_destroyed_cruiser()
+	if riding_copilot():
+		_exit_copilot(true)
+	if manning_mg:
+		_exit_watchtower_mg()
 	weapon_ammo[weapon_slot] = Vector2i(rules.loaded, rules.reserve)
 	for z in zombies:
 		if is_instance_valid(z):
@@ -1093,9 +1389,286 @@ func switch_world(scene_path: String, notice_msg := "") -> void:
 	if is_instance_valid(ally):
 		ally.global_position = eli.global_position + Vector3(-1.6, 0.08, 0.6)
 		ally.velocity = Vector3.ZERO
+	_spawn_neighbor_survivors()
 	spawned_day = -1
 	session_elapsed = 0.0
 	creature_spawn_time = 6.0
 	_initial_distant_spawned = false
 	if not notice_msg.is_empty():
 		rules.say(notice_msg)
+
+func _spawn_neighbor_survivors() -> void:
+	for npc in survivor_neighbors:
+		if is_instance_valid(npc):
+			npc.queue_free()
+	survivor_neighbors.clear()
+	for ncar in neighbor_cruisers:
+		if is_instance_valid(ncar):
+			ncar.queue_free()
+	neighbor_cruisers.clear()
+
+	if world == null:
+		return
+	var outposts_val: Variant = world.get("outposts")
+	if not (outposts_val is Array) or outposts_val.is_empty():
+		return
+
+	for op: Dictionary in outposts_val:
+		var owner_name := str(op.get("owner", "Survivor"))
+		var is_lara := owner_name.to_lower().begins_with("lara")
+		var kind := "lara" if is_lara else "maya"
+
+		var ncar := Cruiser.new()
+		ncar.name = "Cruiser_" + kind.capitalize()
+		ncar.ai_controlled = true
+		ncar.hull_tint = Color(0.76, 0.86, 0.72) if is_lara else Color(0.74, 0.84, 0.98)
+		ncar.transform = op.car_spawn
+		ncar.position.y = world.surface_height(ncar.position.x, ncar.position.z) + 0.08
+		add_child(ncar)
+		ncar.struck_infected.connect(_cruiser_hit)
+		neighbor_cruisers.append(ncar)
+
+		var route: Array[Vector2] = []
+		if is_lara:
+			route = [
+				Vector2(-78.0, -42.0), Vector2(-72.0, -44.0), Vector2(-58.0, -68.0),
+				Vector2(-52.0, -96.0), Vector2(-28.0, -114.0), Vector2(-2.0, -112.0),
+				Vector2(24.0, -96.0), Vector2(30.0, -69.0), Vector2(0.0, -68.0),
+				Vector2(-46.0, -68.0), Vector2(-58.0, -68.0), Vector2(-72.0, -44.0),
+				Vector2(-81.0, -42.0), Vector2(-94.6, -42.0),
+			]
+		else:
+			route = [
+				Vector2(78.0, -41.5), Vector2(72.0, -40.0), Vector2(54.0, -69.5),
+				Vector2(30.0, -69.0), Vector2(0.0, -68.0), Vector2(-46.0, -68.0),
+				Vector2(-52.0, -96.0), Vector2(-28.0, -114.0), Vector2(-2.0, -112.0),
+				Vector2(24.0, -96.0), Vector2(30.0, -69.0), Vector2(54.0, -69.5),
+				Vector2(72.0, -40.0), Vector2(80.0, -41.5), Vector2(92.6, -41.5),
+			]
+
+		var npc := SURVIVOR_NPC_SCRIPT.new()
+		npc.name = "Survivor_" + kind.capitalize()
+		var patrol_pts: Array = op.get("patrol_points", [])
+		npc.position = patrol_pts[0] if not patrol_pts.is_empty() else (ncar.global_position + Vector3(0, 0.1, 2.2))
+		npc.cruiser = ncar
+		add_child(npc)
+		npc.configure({
+			"name": owner_name,
+			"kind": kind,
+			"shelter": str(op.get("name", "Outpost")),
+			"status": "West Ridge perimeter is holding. Check my bunker anytime." if is_lara else "East Pine is stocked. I run highway patrols toward Shelter 07.",
+			"patrol_points": patrol_pts,
+			"drive_route": route,
+			"car_pad_pos": ncar.global_position,
+			"initial_drive_delay": 6.0 if is_lara else 22.0,
+		})
+		survivor_neighbors.append(npc)
+
+func _step_neighbor_survivors(delta: float) -> void:
+	if survivor_neighbors.is_empty():
+		return
+	var is_night := rules != null and not rules.daylight()
+	for npc in survivor_neighbors:
+		if is_instance_valid(npc):
+			npc.call("step", delta, eli.global_position, zombies, feedback, world, is_night)
+
+func _interact_neighbor(kind: String) -> void:
+	for npc in survivor_neighbors:
+		if is_instance_valid(npc) and str(npc.get("character_kind")) == kind:
+			rules.say(str(npc.call("interact", self)))
+			return
+
+func enter_watchtower_mg() -> void:
+	if driving() or manning_mg or world == null:
+		return
+	manning_mg = true
+	eli.set_seated(true)
+	if is_instance_valid(eli.actor):
+		eli.actor.hide()
+	if world.has_method("set_mg_pose"):
+		world.call("set_mg_pose", mg_yaw, mg_pitch, 0.0)
+	if world.has_method("mg_operator_pos"):
+		eli.global_position = world.call("mg_operator_pos")
+	if is_instance_valid(mg_camera) and world.has_method("mg_camera_transform"):
+		mg_camera.global_transform = world.call("mg_camera_transform")
+		mg_camera.make_current()
+	rules.say("Heavy Machine Gun manned (%d / %d). Hold Left Click for full-auto." % [mg_loaded, mg_reserve])
+
+func _exit_watchtower_mg() -> void:
+	if not manning_mg:
+		return
+	manning_mg = false
+	if world != null and world.has_method("mg_operator_pos"):
+		eli.global_position = world.call("mg_operator_pos")
+	eli.reset_physics_interpolation()
+	eli.set_seated(false)
+
+func _step_watchtower_mg(delta: float, request_fire: bool) -> void:
+	mg_cooldown = maxf(0.0, mg_cooldown - delta)
+	mg_recoil = maxf(0.0, mg_recoil - delta * 8.5)
+	if mg_reloading > 0.0:
+		mg_reloading -= delta
+		if mg_reloading <= 0.0:
+			var take := mini(500 - mg_loaded, mg_reserve)
+			mg_loaded += take
+			mg_reserve -= take
+			rules.say("500-round belt loaded (%d reserve)." % mg_reserve)
+	if world != null and world.has_method("set_mg_pose"):
+		world.call("set_mg_pose", mg_yaw, mg_pitch, mg_recoil)
+	if world != null and world.has_method("mg_operator_pos"):
+		eli.global_position = world.call("mg_operator_pos")
+	if is_instance_valid(mg_camera) and world != null and world.has_method("mg_camera_transform"):
+		mg_camera.global_transform = world.call("mg_camera_transform")
+	if is_instance_valid(dog) and not dog.dead:
+		dog.follow(delta, eli.global_position)
+	_step_neighbor_survivors(delta)
+	if Input.is_action_just_pressed("reload") and mg_reloading <= 0.0 and mg_loaded < 500 and mg_reserve > 0:
+		mg_reloading = 2.4
+		if DisplayServer.get_name() != "headless":
+			feedback.reload.play()
+		rules.say("Reloading 500-round ammo belt...")
+	var fire_held := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or request_fire
+	if fire_held and mg_cooldown <= 0.0 and mg_reloading <= 0.0:
+		_fire_watchtower_mg()
+	if Input.is_action_just_pressed("interact"):
+		_exit_watchtower_mg()
+		return
+	_update_patrol(delta)
+
+func _fire_watchtower_mg() -> void:
+	if mg_loaded <= 0:
+		if mg_reserve > 0:
+			mg_reloading = 2.4
+			if DisplayServer.get_name() != "headless":
+				feedback.reload.play()
+			rules.say("Belt empty — reloading 500-round belt...")
+		else:
+			mg_cooldown = 0.25
+			if DisplayServer.get_name() != "headless":
+				feedback.dry.play()
+			rules.say("Out of MG ammo! Resupply at the watchtower ammo dump.")
+		return
+	mg_loaded -= 1
+	mg_cooldown = 0.085
+	mg_recoil = 1.0
+	shots_fired += 1
+	noise_time = 3.5
+	var cam := mg_camera
+	var center := cam.get_viewport().get_visible_rect().size * 0.5
+	var eye := cam.project_ray_origin(center)
+	var forward := cam.project_ray_normal(center)
+	var far_point := eye + forward * 145.0
+	var animal_check := _animal_ray(eye, far_point)
+	if not animal_check.is_empty():
+		mg_loaded += 1
+		shots_fired -= 1
+		rules.say("Friendly fire disabled — animals and survivors are protected.")
+		return
+	var aim_hit := _shot_ray(eye, far_point, Layers.SHOTS)
+	var aim_at: Vector3 = aim_hit.position if not aim_hit.is_empty() else far_point
+	var muzzle: Vector3 = world.call("mg_muzzle_position") if world.has_method("mg_muzzle_position") else eye
+	if world.has_method("trigger_mg_flash"):
+		world.call("trigger_mg_flash")
+	world.alert_wildlife(eli.global_position, 44.0)
+	feedback.fired(muzzle, aim_at, false, true, false, true)
+	if not aim_hit.is_empty():
+		_apply_bullet_hit(aim_hit, 2, false)
+
+func _enter_copilot_by_name(car_name: String) -> void:
+	for ncar in neighbor_cruisers:
+		if is_instance_valid(ncar) and ncar.name == car_name:
+			enter_copilot(ncar)
+			return
+
+func enter_copilot(ncar: Cruiser) -> void:
+	if driving() or riding_copilot() or manning_mg or not is_instance_valid(ncar) or ncar.destroyed:
+		return
+	copilot_car = ncar
+	copilot_driver = null
+	for npc in survivor_neighbors:
+		if is_instance_valid(npc) and npc.get("cruiser") == ncar:
+			copilot_driver = npc
+			npc.set("has_player_passenger", true)
+			npc.set("player_wants_exit", false)
+			break
+	copilot_cockpit = false
+	_copilot_yaw = ncar.rotation.y
+	_copilot_pitch = -0.18
+	eli.set_seated(true)
+	eli.global_position = ncar.copilot_seat_position()
+	eli.rotation.y = ncar.rotation.y
+	eli.reset_physics_interpolation()
+	eli.actor.passenger_pose(ncar.copilot_frame(), 0.0)
+	eli.actor.reset_physics_interpolation()
+	if is_instance_valid(dog) and not dog.dead and not dog.waiting:
+		dog.ride(ncar.passenger_frame())
+		dog.reset_physics_interpolation()
+	if is_instance_valid(copilot_camera):
+		_sync_copilot_camera()
+		copilot_camera.make_current()
+	var dname := str(copilot_driver.get("survivor_name")) if is_instance_valid(copilot_driver) else "Driver"
+	rules.say("Riding co-passenger with %s. Press V for inside view, E to get out." % dname)
+
+func _exit_copilot(force := false) -> void:
+	if not riding_copilot():
+		return
+	var car := copilot_car
+	if not force and absf(car.speed) >= 2.2:
+		if is_instance_valid(copilot_driver):
+			copilot_driver.set("player_wants_exit", true)
+			rules.say("%s is slowing down to let you out..." % str(copilot_driver.get("survivor_name")))
+		return
+	var exit_pt := car.copilot_exit_position(eli.get_node("Body"), eli.get_rid())
+	if exit_pt == Vector3.INF:
+		if force:
+			exit_pt = car.global_position + car.global_basis.x * 2.1 + Vector3.UP * 0.25
+		else:
+			rules.say("Passenger door is blocked.")
+			return
+	if is_instance_valid(copilot_driver):
+		copilot_driver.set("has_player_passenger", false)
+		copilot_driver.set("player_wants_exit", false)
+	copilot_car = null
+	copilot_driver = null
+	eli.global_position = exit_pt
+	eli.rotation.y = car.rotation.y
+	eli.reset_physics_interpolation()
+	eli.set_seated(false)
+	if is_instance_valid(dog) and not dog.dead:
+		dog.leave_vehicle(car.to_global(Vector3(1.63, 0.0, 0.55)), exit_pt)
+		dog.reset_physics_interpolation()
+
+func _step_copilot(delta: float) -> void:
+	if not is_instance_valid(copilot_car) or copilot_car.destroyed:
+		_exit_copilot(true)
+		return
+	eli.global_position = copilot_car.copilot_seat_position()
+	eli.rotation.y = copilot_car.rotation.y
+	if is_instance_valid(dog) and not dog.dead and not dog.riding:
+		dog.follow(delta, eli.global_position)
+	if is_instance_valid(ally):
+		ally.call("step", delta, eli.global_position, zombies, feedback, true)
+	_step_neighbor_survivors(delta)
+	_update_patrol(delta)
+	if is_instance_valid(copilot_driver) and bool(copilot_driver.get("player_wants_exit")) and absf(copilot_car.speed) < 1.4:
+		_exit_copilot(true)
+		return
+	if Input.is_action_just_pressed("interact"):
+		_exit_copilot()
+
+func _sync_copilot_camera() -> void:
+	if not is_instance_valid(copilot_camera) or not is_instance_valid(copilot_car):
+		return
+	if copilot_cockpit:
+		var base_xf: Transform3D = copilot_car.copilot_view_transform()
+		var look_rel := wrapf(_copilot_yaw - copilot_car.rotation.y, -1.35, 1.35)
+		copilot_camera.global_position = base_xf.origin
+		copilot_camera.global_basis = (base_xf.basis * Basis.from_euler(Vector3(clampf(_copilot_pitch, -0.52, 0.34), look_rel, 0.0))).orthonormalized()
+	else:
+		var pivot := copilot_car.get_global_transform_interpolated().origin + Vector3(0.0, 1.95, 0.0)
+		var rot := Basis.from_euler(Vector3(_copilot_pitch, _copilot_yaw, 0.0))
+		var desired := pivot + rot.z * 5.2
+		var q := PhysicsRayQueryParameters3D.create(pivot, desired, Layers.SOLID, [copilot_car.get_rid(), eli.get_rid()])
+		var hit := get_world_3d().direct_space_state.intersect_ray(q)
+		copilot_camera.global_position = hit.position - rot.z * 0.25 if not hit.is_empty() else desired
+		copilot_camera.global_basis = rot.orthonormalized()

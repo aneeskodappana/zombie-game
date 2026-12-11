@@ -1,4 +1,4 @@
-[gd_scene load_steps=16 format=3]
+[gd_scene load_steps=18 format=3]
 
 [ext_resource type="Script" path="res://worlds/observatory/observatory_world.gd" id="1"]
 [ext_resource type="Script" path="res://actors/enemies/enemy_data.gd" id="2"]
@@ -6,22 +6,24 @@
 [ext_resource type="Script" path="res://components/interactable.gd" id="4"]
 [ext_resource type="Resource" path="res://actors/enemies/data/stalker.tres" id="e0"]
 [ext_resource type="Resource" path="res://actors/enemies/data/runner.tres" id="e1"]
-[ext_resource type="Resource" path="res://actors/enemies/data/beast.tres" id="e2"]
-[ext_resource type="Resource" path="res://actors/enemies/data/wraith.tres" id="e3"]
 [ext_resource type="Resource" path="res://actors/enemies/data/warzombie.tres" id="e4"]
 [ext_resource type="Resource" path="res://actors/enemies/data/zombiegirl.tres" id="e5"]
 [ext_resource type="Resource" path="res://actors/enemies/data/copzombie.tres" id="e6"]
 [ext_resource type="Resource" path="res://actors/enemies/data/parasite.tres" id="e7"]
 [ext_resource type="Resource" path="res://actors/enemies/data/prisoner.tres" id="e8"]
 [ext_resource type="Resource" path="res://actors/enemies/data/romero.tres" id="e9"]
+[ext_resource type="Resource" path="res://actors/enemies/data/girlscout.tres" id="e10"]
+[ext_resource type="Resource" path="res://actors/enemies/data/mremireh.tres" id="e11"]
+[ext_resource type="Resource" path="res://actors/enemies/data/whiteclown.tres" id="e12"]
+[ext_resource type="Resource" path="res://actors/enemies/data/maw.tres" id="e13"]
 
 [node name="MountainObservatory" type="Node3D"]
 script = ExtResource("1")
 display_name = "Mountain Observatory"
 subtitle = "Alpine Ridge"
 survival = ExtResource("3")
-wave_enemies = Array[ExtResource("2")]([ExtResource("e4"), ExtResource("e6"), ExtResource("e5"), ExtResource("e0"), ExtResource("e1"), ExtResource("e7"), ExtResource("e8"), ExtResource("e9")])
-roaming_enemies = Array[ExtResource("2")]([ExtResource("e2"), ExtResource("e3")])
+wave_enemies = Array[ExtResource("2")]([ExtResource("e4"), ExtResource("e6"), ExtResource("e5"), ExtResource("e10"), ExtResource("e11"), ExtResource("e0"), ExtResource("e1"), ExtResource("e7"), ExtResource("e8"), ExtResource("e12"), ExtResource("e13"), ExtResource("e9")])
+roaming_enemies = Array[ExtResource("2")]([])
 roaming_interval = Vector2(9, 15)
 roaming_distance = Vector2(28, 48)
 enemy_floor_height = -12.0

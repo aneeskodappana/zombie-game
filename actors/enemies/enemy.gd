@@ -12,7 +12,7 @@ const CREATURE_GAIT := preload("res://actors/enemies/creature_gait.gd")
 const FIRE_FX := preload("res://core/fire_fx.gd")
 const SNEAK_SPOT_METERS := 3.0
 const CORPSE_SECONDS := 65.0
-const DOWN_SECONDS := 2.8
+const DOWN_SECONDS := 3.2
 const CREATURE_FALL_SECONDS := 0.70
 const TONGUE_LASH_SECONDS := 0.36
 const VEHICLE_CONTACT_BREACH_SECONDS := 2.4
@@ -32,6 +32,10 @@ var pace := 0.0
 var alert := false
 var breathing: AudioStreamPlayer3D
 var breath_audio: AudioStream
+var breath_bank: Dictionary = {}
+var _groan_cd := 1.0
+var _vocal_kind := &""
+var _base_voice_pitch := 1.0
 var home := Vector3.ZERO
 var drift := Vector3.ZERO
 var base_speed := 0.0
@@ -65,6 +69,27 @@ var _death_slide := Vector3.ZERO
 var _corpse_jolt := 0.0
 var _corpse_roll_sign := 1.0
 var _fall_start := 0.0
+var _idle_clip: StringName = &"infected_idle"
+var _idle_switch_time := 0.0
+var _walk_clip: StringName = &"shamble"
+var _walk_ref_speed := 1.32
+var _attack_clips: Array[StringName] = [&"strike"]
+var _attack_clip: StringName = &"strike"
+var _attack_rate := 1.7
+var _attack_restart := false
+var _death_clip: StringName = &"death"
+var _stand_up_clip: StringName = &"stand_up"
+var _feeding := false
+var _crawling := false
+var _has_screamed := false
+var _scream_time := 0.0
+var _scream_clip: StringName = &"scream"
+var _scream_restart := false
+var _stand_up_time := 0.0
+var _stand_up_restart := false
+var _hit_react_time := 0.0
+var _hit_react_clip: StringName = &"hit_flinch"
+var _hit_react_restart := false
 var burn_time := 0.0
 var fire_exposure := 0.0
 var vehicle_contact_time := 0.0
@@ -148,17 +173,22 @@ func _ready() -> void:
 	else:
 		motion.create(data.model, self, data.faces_positive_z, Color.WHITE.lerp(data.tint, rng.randf_range(0.24, 0.87)))
 		motion.model.scale = Vector3.ONE * body_scale
+		motion.install_zombie_pack()
+		_init_zombie_profile()
 	_collect_hit_materials(self)
 	MESH_OPT.simplify_scene_meshes(self, 22000)
 	_sync_head_hitbox()
 	var overlap := Vector2.from_angle(rng.randf() * TAU)
 	drift = home + Vector3(overlap.x, 0, overlap.y) * rng.randf_range(0.9, 3.1)
+	_groan_cd = rng.randf_range(0.6, 3.4)
+	_base_voice_pitch = rng.randf_range(0.64, 0.84) if (data != null and data.is_creature) else clampf(rng.randf_range(0.84, 1.14) / maxf(body_scale, 0.75), 0.72, 1.24)
 	breathing = AudioStreamPlayer3D.new()
 	breathing.stream = breath_audio
-	breathing.max_distance = 17.0
-	breathing.unit_size = 4.0
-	breathing.pitch_scale = rng.randf_range(0.77, 1.18)
-	breathing.volume_db = -18.0
+	breathing.max_distance = 18.0
+	breathing.unit_size = 3.2
+	breathing.panning_strength = 1.15
+	breathing.pitch_scale = _base_voice_pitch
+	breathing.volume_db = -12.0
 	breathing.position.y = 1.34
 	add_child(breathing)
 	agent = NavigationAgent3D.new()
@@ -179,10 +209,12 @@ func hear_sound(at: Vector3, radius: float, duration := 8.5, force_distract := f
 	if global_position.distance_to(at) <= eff_radius:
 		investigate_pos = at
 		investigate_timer = duration
+		if _feeding:
+			_wake_from_feeding()
 		if force_distract:
 			alert = false
 			windup = 0.0
-		_groan()
+		_groan(false, &"groan")
 
 func step(delta: float, target: Vector3, exposed: bool, noisy: bool, torch: bool, sneaking := false, siege_target := Vector3.INF, vehicle: Node3D = null, sight_multiplier := 1.0, is_night := false, hearing_multiplier := 1.0) -> bool:
 	_update_fire(delta, vehicle)
@@ -194,6 +226,10 @@ func step(delta: float, target: Vector3, exposed: bool, noisy: bool, torch: bool
 	stun = maxf(0.0, stun - delta)
 	attack_recovery = maxf(0, attack_recovery - delta)
 	strike_time = maxf(0, strike_time - delta)
+	_scream_time = maxf(0.0, _scream_time - delta)
+	_stand_up_time = maxf(0.0, _stand_up_time - delta)
+	_hit_react_time = maxf(0.0, _hit_react_time - delta)
+	_idle_switch_time -= delta
 	if investigate_timer > 0.0:
 		investigate_timer = maxf(0.0, investigate_timer - delta)
 		if investigate_timer <= 0.0 or (investigate_pos != Vector3.INF and global_position.distance_to(investigate_pos) < 1.35):
@@ -221,10 +257,15 @@ func step(delta: float, target: Vector3, exposed: bool, noisy: bool, torch: bool
 			alert = true
 			investigate_timer = 0.0
 			investigate_pos = Vector3.INF
-			_groan()
+			if _feeding:
+				_wake_from_feeding()
+			else:
+				_trigger_alert_reaction(target, distance)
 		elif noisy and distance < 24.0 * hearing and investigate_timer <= 0.5:
 			investigate_pos = target
 			investigate_timer = 5.5
+			if _feeding:
+				_wake_from_feeding()
 			_groan()
 	elif not exposed:
 		alert = false
@@ -243,12 +284,12 @@ func step(delta: float, target: Vector3, exposed: bool, noisy: bool, torch: bool
 		vehicle_contact_time = maxf(0.0, vehicle_contact_time - delta * 1.5)
 	var attack_landed := false
 	var lunge := false
-	var strike_reach := reach + (0.20 if in_vehicle else -0.16)
-	if exposed and alert and distance < strike_reach and attack_recovery <= 0 and windup <= 0 and stun <= 0.0:
-		windup = rng.randf_range(0.33, 0.54)
-		attack_recovery = rng.randf_range(1.35, 1.73)
-		strike_time = 0.96 / motion.pace_factor
-		_groan()
+	var effective_reach := maxf(1.15, reach * 0.86) if _crawling else reach
+	var strike_reach := effective_reach + (0.20 if in_vehicle else -0.16)
+	if exposed and alert and distance < strike_reach and attack_recovery <= 0 and windup <= 0 and stun <= 0.0 and _stand_up_time <= 0.0 and _scream_time <= 0.0:
+		_begin_attack_windup()
+		_groan(true, &"snarl")
+	_update_close_audio(delta, distance, exposed)
 	if stun > 0:
 		windup = 0.0
 		strike_time = 0.0
@@ -256,7 +297,7 @@ func step(delta: float, target: Vector3, exposed: bool, noisy: bool, torch: bool
 		windup -= delta
 		if windup <= 0:
 			lunge = true
-			var hit_reach := reach + (0.30 if in_vehicle else 0.0)
+			var hit_reach := effective_reach + (0.30 if in_vehicle else 0.0)
 			if exposed and distance < hit_reach and _has_line(target + Vector3(0, 1.0, 0), line_exclude):
 				if in_vehicle:
 					vehicle.call("take_damage", data.damage * 0.9, false)
@@ -271,15 +312,24 @@ func step(delta: float, target: Vector3, exposed: bool, noisy: bool, torch: bool
 	offset.y = 0
 	var move := _path_direction(goal, offset)
 	var settled_at_fence := approaching_fence and offset.length() <= 1.65
-	if settled_at_fence:
-		rotation.y = lerp_angle(rotation.y, atan2(-toward.x, -toward.z), minf(delta * 3.5, 1.0))
-	elif offset.length() > 0.73:
+	if settled_at_fence or (_scream_time > 0.0 and alert):
+		rotation.y = lerp_angle(rotation.y, atan2(-toward.x, -toward.z), minf(delta * 4.5, 1.0))
+	elif offset.length() > 0.73 and not _feeding:
 		rotation.y = lerp_angle(rotation.y, atan2(-move.x, -move.z), minf(delta * (5.5 if alert else 2.9), 1.0))
 	var rush := 1.0 + sin(pace * 0.59 + bias * 6.8) * 0.14
 	var approach_speed := clampf(base_speed * 0.65, 0.72, 1.15)
 	var stun_scale := 1.0 if stun <= 0.0 else lerpf(0.28, 1.0, 1.0 - clampf(stun / 0.55, 0.0, 1.0))
 	var speed := (base_speed * rush if alert else (base_speed * 0.84 if investigating else (approach_speed if approaching_fence else (0.66 + bias * 0.48)))) * stun_scale
-	if windup > 0:
+	if _crawling:
+		var crawl_cap := 1.48 if (data.speed_range.y >= 2.6 and motion.has_clip(&"crawl_fast")) else 0.82
+		speed = minf(speed, crawl_cap * rush * stun_scale)
+	if _feeding or _stand_up_time > 0.0:
+		speed = 0.0
+	elif _scream_time > 0.0:
+		speed *= 0.18
+	elif _hit_react_time > 0.0:
+		speed *= 0.28
+	elif windup > 0:
 		speed *= 0.19
 	elif lunge:
 		speed *= 1.36
@@ -312,7 +362,7 @@ func step(delta: float, target: Vector3, exposed: bool, noisy: bool, torch: bool
 	pace += delta * 4.2
 	var travel_speed := Vector2(velocity.x, velocity.z).length()
 	if creature_visual == null:
-		motion.stagger(delta, travel_speed, alert, strike_time > 0.0, stun > 0.0, _hit_back, _hit_twist)
+		_step_zombie_motion(delta, travel_speed, investigating)
 	else:
 		var actual_velocity := get_real_velocity()
 		var ground_speed := Vector2(actual_velocity.x, actual_velocity.z).length()
@@ -424,9 +474,56 @@ func respawn() -> void:
 	global_position = home
 	velocity = Vector3.ZERO
 
-func _groan(force := false) -> void:
-	if DisplayServer.get_name() != "headless" and (force or not breathing.playing):
-		breathing.pitch_scale = rng.randf_range(1.08, 1.32) if force else rng.randf_range(0.77, 1.18)
+func _update_close_audio(delta: float, distance: float, exposed: bool) -> void:
+	if breathing == null or distance > 16.0:
+		return
+	var proximity := clampf(1.0 - distance / 16.0, 0.0, 1.0)
+	var target_db := lerpf(-16.0, -2.5, proximity * proximity)
+	if not exposed:
+		target_db -= 4.5
+	if _feeding:
+		target_db -= 3.5
+	breathing.volume_db = target_db
+	if distance > 15.0:
+		return
+	_groan_cd -= delta * (1.35 if alert else 1.0)
+	if _groan_cd <= 0.0 and not breathing.playing:
+		var kind := &"groan"
+		if alert and distance <= 7.5:
+			var roll := rng.randf()
+			kind = &"snarl" if roll < 0.55 else (&"groan" if roll < 0.90 else &"breath")
+		elif distance <= 5.5:
+			kind = &"breath" if rng.randf() < 0.55 else &"groan"
+		else:
+			kind = &"groan" if rng.randf() < 0.65 else &"breath"
+		_groan(false, kind)
+		_groan_cd = rng.randf_range(1.4, 3.0) if distance <= 6.0 else rng.randf_range(2.6, 5.4)
+
+func _groan(force := false, kind := &"groan") -> void:
+	if breathing == null:
+		return
+	if breathing.playing:
+		if not force:
+			return
+		if _vocal_kind == &"scream" and kind != &"scream":
+			return
+	var chosen: AudioStream = breath_audio
+	var key := String(kind)
+	if breath_bank.has(key):
+		var list: Array = breath_bank[key]
+		if not list.is_empty():
+			chosen = list[rng.randi_range(0, list.size() - 1)]
+	elif breath_bank.has("groan"):
+		var fallback: Array = breath_bank["groan"]
+		if not fallback.is_empty():
+			chosen = fallback[rng.randi_range(0, fallback.size() - 1)]
+	if chosen == null:
+		return
+	breathing.stream = chosen
+	var pitch_jit := rng.randf_range(1.04, 1.18) if kind in [&"snarl", &"scream"] else rng.randf_range(0.92, 1.08)
+	breathing.pitch_scale = _base_voice_pitch * pitch_jit
+	_vocal_kind = kind
+	if DisplayServer.get_name() != "headless":
 		breathing.play()
 
 ## Pushed by a vehicle: keeps the stronger of the current and new push and staggers briefly.
@@ -445,6 +542,12 @@ func knock_down(direction: Vector3) -> void:
 	shove_velocity = Vector3.ZERO
 	windup = 0.0
 	strike_time = 0.0
+	_scream_time = 0.0
+	_stand_up_time = 0.0
+	_hit_react_time = 0.0
+	_feeding = false
+	_death_clip = &"death_forward" if (creature_visual == null and motion.has_clip(&"death_forward") and rng.randf() < 0.32) else &"death"
+	_stand_up_clip = &"stand_up" if _death_clip == &"death_forward" else (&"stand_up_back" if (creature_visual == null and motion.has_clip(&"stand_up_back")) else &"stand_up")
 	collision_layer = 0
 	head_hitbox.collision_layer = 0
 	downed_hitbox.collision_layer = Layers.ENEMY
@@ -456,15 +559,23 @@ func knock_down(direction: Vector3) -> void:
 func _advance_knockdown(delta: float) -> void:
 	var length := _fall_length()
 	down_time = maxf(0.0, down_time - delta)
-	if down_time <= 0.9 and _vehicle_overhead():
-		down_time = 0.94
-	var target_pose := length if down_time > 0.9 else length * (down_time / 0.9)
-	fall_time = move_toward(fall_time, target_pose, delta * length * 1.4)
-	_sample_fall()
+	var stand_window := 1.35 if (creature_visual == null and motion.has_clip(_stand_up_clip)) else 0.9
+	if down_time <= stand_window and _vehicle_overhead():
+		down_time = stand_window + 0.05
+	if down_time <= stand_window and creature_visual == null and motion.has_clip(_stand_up_clip):
+		var progress := 1.0 - clampf(down_time / stand_window, 0.0, 1.0)
+		var stand_len := motion.clip_length(_stand_up_clip, 2.5)
+		motion.sample_clip(_stand_up_clip, progress * stand_len, 0.16)
+	else:
+		var target_pose := length if down_time > stand_window else length * (down_time / stand_window)
+		fall_time = move_toward(fall_time, target_pose, delta * length * 1.4)
+		_sample_fall()
 	if down_time == 0.0:
 		downed_hitbox.collision_layer = 0
 		collision_layer = Layers.ENEMY
 		head_hitbox.collision_layer = Layers.ENEMY
+		if creature_visual == null and not _crawling and health.current <= 1 and motion.has_clip(&"crawl") and rng.randf() < 0.45:
+			_become_crawler()
 
 func _vehicle_overhead() -> bool:
 	var query := PhysicsShapeQueryParameters3D.new()
@@ -499,9 +610,9 @@ func die() -> void:
 		)
 	if creature_visual == null:
 		if down_time <= 0.0:
-			_fall_start = motion.collapse_start_time()
+			_fall_start = motion.collapse_start_time(_death_clip)
 			fall_time = _fall_start
-			motion.begin_fall(_fall_start, 0.14)
+			motion.begin_fall(_fall_start, 0.14, _death_clip)
 			if absf(_hit_back) > 0.001 or absf(_hit_twist) > 0.001:
 				motion._apply_hit_recoil(_hit_back, _hit_twist)
 		else:
@@ -539,7 +650,7 @@ func _process(delta: float) -> void:
 	if creature_visual == null:
 		var collapse_elapsed := maxf(0.0, fall_time - _fall_start)
 		var recoil_fade := 1.0 - smoothstep(0.0, 0.42, collapse_elapsed)
-		motion.advance_fall(step_delta, fall_time, _hit_back * recoil_fade, _hit_twist * recoil_fade)
+		motion.advance_fall(step_delta, fall_time, _hit_back * recoil_fade, _hit_twist * recoil_fade, _death_clip)
 	else:
 		_sample_fall()
 	if _corpse_jolt > 0.0:
@@ -608,7 +719,31 @@ func react_to_hit(at: Vector3, shot_direction: Vector3, headshot: bool, lethal: 
 		else:
 			shove(knock)
 	stun = maxf(stun, 0.55 if not lethal else 0.30)
-	_groan(true)
+	if creature_visual == null:
+		if lethal:
+			var charge_forward := alert and velocity.length() > 2.2
+			if (_hit_back < -0.25 or (charge_forward and rng.randf() < 0.65)) and motion.has_clip(&"death_forward"):
+				_death_clip = &"death_forward"
+			elif absf(_hit_twist) > 0.35 and motion.has_clip(&"stumble_fall") and rng.randf() < 0.25:
+				_death_clip = &"stumble_fall"
+			else:
+				_death_clip = &"death"
+		else:
+			if _feeding:
+				_feeding = false
+				_stand_up_time = 0.0
+			if not _crawling:
+				if (headshot or rng.randf() < 0.45) and motion.has_clip(&"hit_stumble"):
+					_hit_react_clip = &"hit_stumble"
+					_hit_react_time = 0.65
+					_hit_react_restart = true
+				elif motion.has_clip(&"hit_flinch"):
+					_hit_react_clip = &"hit_flinch"
+					_hit_react_time = 0.48
+					_hit_react_restart = true
+			if not _crawling and not headshot and health.current <= 2 and motion.has_clip(&"crawl") and rng.randf() < 0.35:
+				_become_crawler()
+	_groan(true, &"snarl" if rng.randf() < 0.5 else &"groan")
 	_apply_hit_flash(1.0)
 	_apply_hit_pose_immediate()
 
@@ -685,11 +820,11 @@ func _apply_hit_flash(weight: float) -> void:
 			mat.albedo_color = entry.albedo
 
 func _fall_length() -> float:
-	return motion.fall_length() if creature_visual == null else CREATURE_FALL_SECONDS
+	return motion.fall_length(_death_clip) if creature_visual == null else CREATURE_FALL_SECONDS
 
 func _sample_fall() -> void:
 	if creature_visual == null:
-		motion.sample_fall(fall_time)
+		motion.sample_fall(fall_time, _death_clip)
 		return
 	var progress := smoothstep(0.0, CREATURE_FALL_SECONDS, fall_time)
 	creature_gait.collapse(progress)
@@ -709,3 +844,178 @@ func _sample_fall() -> void:
 	if tongue_mesh != null and tongue_lash_time > 0.0:
 		tongue_lash_time = 0.0
 		_set_tongue_pose(0.0, 0.0)
+
+func _init_zombie_profile() -> void:
+	var idle_pool: Array[StringName] = [&"infected_idle"]
+	if data != null and data.speed_range.y <= 2.1:
+		for c in [&"idle_agony", &"idle_scratch", &"idle_sway", &"idle_look"]:
+			if motion.has_clip(c):
+				idle_pool.append(c)
+	elif data != null and data.speed_range.y >= 2.8:
+		for c in [&"idle_twitch", &"idle_alert", &"idle_look"]:
+			if motion.has_clip(c):
+				idle_pool.append(c)
+	else:
+		for c in [&"idle_look", &"idle_scratch", &"idle_twitch", &"idle_sway"]:
+			if motion.has_clip(c):
+				idle_pool.append(c)
+	_idle_clip = idle_pool[rng.randi_range(0, idle_pool.size() - 1)]
+	_idle_switch_time = rng.randf_range(5.5, 10.5)
+
+	if base_speed < 1.35 and motion.has_clip(&"walk_creep") and rng.randf() < 0.55:
+		_walk_clip = &"walk_creep"
+		_walk_ref_speed = 1.25
+	elif base_speed >= 1.55 and motion.has_clip(&"walk_brisk") and rng.randf() < 0.65:
+		_walk_clip = &"walk_brisk"
+		_walk_ref_speed = 1.65
+	else:
+		_walk_clip = &"shamble"
+		_walk_ref_speed = 1.32
+
+	_attack_clips.clear()
+	var heavy := data != null and (data.damage >= 10.0 or data.collision_radius >= 0.34)
+	var feral := data != null and data.speed_range.y >= 2.8
+	var desired := [&"strike_heavy", &"strike", &"strike_headbutt", &"strike_punch_wide"] if heavy else (
+		[&"strike_bite", &"strike_punch", &"strike", &"strike_headbutt"] if feral else
+		[&"strike", &"strike_punch", &"strike_headbutt", &"strike_bite", &"strike_kick"]
+	)
+	for c in desired:
+		if motion.has_clip(c):
+			_attack_clips.append(c)
+	if _attack_clips.is_empty():
+		_attack_clips.append(&"strike")
+	_attack_clip = _attack_clips[0]
+
+	if motion.has_clip(&"bite_ground") and rng.randf() < 0.16:
+		_feeding = true
+	var start_clip := &"bite_ground" if _feeding else _idle_clip
+	motion.play_zombie_clip(start_clip, rng.randf_range(0.0, 2.0), 1.0, 0.0, true)
+
+func _wake_from_feeding() -> void:
+	_feeding = false
+	if motion.has_clip(&"stand_up"):
+		_stand_up_clip = &"stand_up"
+		_stand_up_time = 0.95
+		_stand_up_restart = true
+
+func _trigger_alert_reaction(target: Vector3, distance: float) -> void:
+	if _crawling or _has_screamed or distance <= 3.2:
+		_groan(distance <= 5.5, &"snarl" if distance <= 7.5 else &"groan")
+		return
+	_has_screamed = true
+	if motion.has_clip(&"scream") and rng.randf() < 0.55:
+		_scream_clip = &"scream"
+		_scream_time = 1.05
+		_scream_restart = true
+		_groan(true, &"scream")
+		_alert_nearby_pack(target)
+	elif motion.has_clip(&"alert_ready"):
+		_scream_clip = &"alert_ready"
+		_scream_time = 0.48
+		_scream_restart = true
+		_groan(distance <= 5.5, &"snarl" if distance <= 7.5 else &"groan")
+	else:
+		_groan(distance <= 5.5, &"snarl" if distance <= 7.5 else &"groan")
+
+func _alert_nearby_pack(target: Vector3) -> void:
+	if not is_inside_tree():
+		return
+	for node in get_tree().get_nodes_in_group("wanderers"):
+		if node != self and is_instance_valid(node) and node is Enemy:
+			var other := node as Enemy
+			if not other.alert and global_position.distance_to(other.global_position) <= 14.0:
+				other.hear_sound(target, 16.0, 7.0, false)
+
+func _begin_attack_windup() -> void:
+	_attack_clip = _pick_attack_clip()
+	_attack_restart = true
+	if _attack_clip == &"strike_punch":
+		windup = rng.randf_range(0.26, 0.38)
+		attack_recovery = rng.randf_range(1.15, 1.48)
+		strike_time = 0.75 / motion.pace_factor
+		_attack_rate = 1.4
+	elif _attack_clip in [&"strike_heavy", &"strike_bite"]:
+		windup = rng.randf_range(0.40, 0.56)
+		attack_recovery = rng.randf_range(1.50, 1.88)
+		strike_time = 1.12 / motion.pace_factor
+		_attack_rate = 1.85
+	else:
+		windup = rng.randf_range(0.33, 0.52)
+		attack_recovery = rng.randf_range(1.35, 1.73)
+		strike_time = 0.96 / motion.pace_factor
+		_attack_rate = 1.7
+
+func _pick_attack_clip() -> StringName:
+	if _attack_clips.is_empty():
+		return &"strike"
+	return _attack_clips[rng.randi_range(0, _attack_clips.size() - 1)]
+
+func _become_crawler() -> void:
+	_crawling = true
+	_scream_time = 0.0
+	_stand_up_time = 0.0
+	var cap := standing_hitbox.shape as CapsuleShape3D
+	if cap != null:
+		cap.height = 0.62 * body_scale
+		standing_hitbox.position.y = cap.height * 0.5
+
+func _step_zombie_motion(delta: float, travel_speed: float, investigating: bool) -> void:
+	if _stand_up_time > 0.0 and motion.has_clip(_stand_up_clip):
+		var r := _stand_up_restart
+		_stand_up_restart = false
+		motion.play_zombie_clip(_stand_up_clip, delta, 1.85 * motion.pace_factor, 0.12, r, _hit_back, _hit_twist)
+		return
+	if strike_time > 0.0:
+		if _crawling:
+			var crawl_atk := &"crawl_fast" if motion.has_clip(&"crawl_fast") else &"crawl"
+			motion.play_zombie_clip(crawl_atk, delta, 1.8 * motion.pace_factor, 0.09, false, _hit_back, _hit_twist)
+		else:
+			var r := _attack_restart
+			_attack_restart = false
+			motion.play_zombie_clip(_attack_clip, delta, _attack_rate * motion.pace_factor, 0.095, r, _hit_back, _hit_twist)
+		return
+	if _hit_react_time > 0.0 and motion.has_clip(_hit_react_clip):
+		var r := _hit_react_restart
+		_hit_react_restart = false
+		motion.play_zombie_clip(_hit_react_clip, delta, 1.55 * motion.pace_factor, 0.08, r, _hit_back, _hit_twist)
+		return
+	if _scream_time > 0.0 and motion.has_clip(_scream_clip):
+		var r := _scream_restart
+		_scream_restart = false
+		motion.play_zombie_clip(_scream_clip, delta, 1.5 * motion.pace_factor, 0.10, r, _hit_back, _hit_twist)
+		return
+	if _crawling:
+		var use_fast := alert and data != null and data.speed_range.y >= 2.6 and motion.has_clip(&"crawl_fast")
+		var cclip := &"crawl_fast" if use_fast else &"crawl"
+		var crate := (clampf(travel_speed / 1.35, 0.45, 1.4) if use_fast else clampf(travel_speed / 0.72, 0.45, 1.55)) * motion.pace_factor
+		if travel_speed <= 0.12:
+			cclip = &"bite_ground" if motion.has_clip(&"bite_ground") else cclip
+			crate = 0.6 * motion.pace_factor
+		motion.play_zombie_clip(cclip, delta, crate, 0.16, false, _hit_back, _hit_twist)
+		return
+	if _feeding and motion.has_clip(&"bite_ground"):
+		motion.play_zombie_clip(&"bite_ground", delta, 0.92 * motion.pace_factor, 0.20, false, _hit_back, _hit_twist)
+		return
+	var recoiling := stun > 0.0 or absf(_hit_back) > 0.08 or absf(_hit_twist) > 0.08
+	if recoiling:
+		motion.stagger(delta, travel_speed, alert, false, stun > 0.0, _hit_back, _hit_twist)
+		return
+	if travel_speed > 0.22:
+		if alert and travel_speed > 2.45:
+			var r := clampf(travel_speed / 3.55, 0.55, 1.42) * motion.pace_factor
+			motion.play_zombie_clip(&"chase", delta, r, 0.16)
+		else:
+			var r := clampf(travel_speed / _walk_ref_speed, 0.46, 1.65) * motion.pace_factor
+			motion.play_zombie_clip(_walk_clip, delta, r, 0.18)
+		return
+	if investigating and motion.has_clip(&"idle_look"):
+		motion.play_zombie_clip(&"idle_look", delta, motion.pace_factor, 0.22)
+		return
+	if _idle_switch_time <= 0.0:
+		_idle_switch_time = rng.randf_range(5.5, 10.5)
+		var choices: Array[StringName] = [_idle_clip]
+		for opt in [&"idle_look", &"idle_scratch", &"idle_twitch"]:
+			if motion.has_clip(opt):
+				choices.append(opt)
+		_idle_clip = choices[rng.randi_range(0, choices.size() - 1)]
+	motion.play_zombie_clip(_idle_clip, delta, motion.pace_factor, 0.24)

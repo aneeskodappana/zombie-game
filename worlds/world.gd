@@ -40,8 +40,12 @@ signal navigation_ready
 ## Anything that falls below this height is caught by a KillZone and respawned.
 @export var kill_height := -30.0
 
+const HINGED_DOOR := preload("res://worlds/hinged_door.gd")
+
 var navigation_region: NavigationRegion3D
 var interactables: Dictionary = {}
+var doors: Array = []
+var _door_by_id: Dictionary = {}
 
 func _ready() -> void:
 	if Engine.is_editor_hint():
@@ -99,8 +103,8 @@ func alert_wildlife(_source: Vector3, _radius := 36.0) -> void:
 func set_time_of_day(_minutes: float) -> void:
 	pass
 
-func step(_delta: float) -> void:
-	pass
+func step(delta: float) -> void:
+	step_doors(delta)
 
 ## World-specific actions (a gate, a lift...). Return a message to show, or "".
 func handle_action(_session, _player_position: Vector3) -> String:
@@ -111,15 +115,15 @@ func action_prompt(_player_position: Vector3) -> String:
 	return ""
 
 ## Extra interaction points that come and go (pickups). id -> world position.
-func dynamic_points(_session) -> Dictionary:
-	return {}
+func dynamic_points(session) -> Dictionary:
+	return door_points(session)
 
 ## Handle an interaction the survival rules don't know about. Return true if handled.
-func try_interact(_id: StringName, _session) -> bool:
-	return false
+func try_interact(id: StringName, session) -> bool:
+	return try_door_interact(id, session)
 
-func prompt_for(_id: StringName, _session) -> String:
-	return ""
+func prompt_for(id: StringName, _session) -> String:
+	return door_prompt_for(id)
 
 ## Where the objective marker points; Vector3.INF when there is nothing to do.
 func objective_target(_session) -> Vector3:
@@ -133,6 +137,9 @@ func nearest_discovery_target(_from: Vector3, _session) -> Dictionary:
 
 func is_in_cover(_at: Vector3) -> bool:
 	return false
+
+func flood_depth_at(_at: Vector3) -> float:
+	return 0.0
 
 # --- Helpers -----------------------------------------------------------------
 
@@ -152,6 +159,51 @@ func interaction_points() -> Dictionary:
 	for id in interactables:
 		result[id] = interactables[id].global_position
 	return result
+
+func register_door(door: Node3D) -> Node3D:
+	if door != null and not door.get("door_id").is_empty():
+		doors.append(door)
+		_door_by_id[door.get("door_id")] = door
+	return door
+
+func step_doors(delta: float) -> void:
+	for door in doors:
+		if is_instance_valid(door):
+			door.step_door(delta)
+
+func door_points(session) -> Dictionary:
+	var result := {}
+	if doors.is_empty():
+		return result
+	var from := Vector3.ZERO
+	var forward := Vector3.ZERO
+	if session != null and is_instance_valid(session.get("eli")):
+		var eli: Node3D = session.get("eli")
+		var eyes := eli.get("eyes") as Node3D
+		from = eyes.global_position if is_instance_valid(eyes) else eli.global_position + Vector3.UP * 1.48
+		var cam := eli.get("camera") as Camera3D
+		if is_instance_valid(cam):
+			forward = -cam.global_basis.z
+	for door in doors:
+		if is_instance_valid(door):
+			result[door.get("door_id")] = door.get_interact_point(from, forward)
+	return result
+
+func try_door_interact(id: StringName, session) -> bool:
+	var door: Node3D = _door_by_id.get(id)
+	if not is_instance_valid(door):
+		return false
+	if door.toggle():
+		return true
+	if session != null and session.get("rules") != null:
+		session.rules.say("Step clear of %s to close it." % str(door.get("door_label")))
+	return true
+
+func door_prompt_for(id: StringName) -> String:
+	var door: Node3D = _door_by_id.get(id)
+	if is_instance_valid(door):
+		return door.interact_prompt()
+	return ""
 
 func wave_sites() -> Array[Vector3]:
 	var sites: Array[Vector3] = []

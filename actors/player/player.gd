@@ -62,6 +62,8 @@ var _vault_timer := 0.0
 var _vault_dir := Vector3.ZERO
 var _was_on_floor := true
 var _max_fall_speed := 0.0
+var _cam_trauma := 0.0
+var _fov_kick := 0.0
 
 func _ready() -> void:
 	collision_layer = Layers.PLAYER
@@ -100,7 +102,7 @@ func next_character() -> void:
 	_sync_camera(0.0)
 	actor.transform = previous.transform
 	actor.visible = previous.visible
-	actor.use_weapon_kind(previous.revolver_selected, previous.sniper_selected, previous.crossbow_selected)
+	actor.use_weapon_kind(previous.revolver_selected, previous.sniper_selected, previous.crossbow_selected, previous.flamethrower_selected)
 	var session = get_parent()
 	if session.driving():
 		actor.drive_pose(session.cruiser.driver_frame(), session.cruiser.driver_wheel(), session.cruiser.steering_pose, 0.0)
@@ -215,6 +217,10 @@ func _physics_process(delta: float) -> void:
 	elif running:
 		speed = run_speed
 		game.rules.energy = maxf(0.0, game.rules.energy - delta * game.rules.config.sprint_energy_cost)
+	if game.world != null and game.world.has_method("flood_depth_at"):
+		var flood_depth: float = float(game.world.call("flood_depth_at", global_position))
+		if flood_depth > 0.08:
+			speed *= lerpf(1.0, 0.68, clampf(flood_depth / 0.45, 0.0, 1.0))
 
 	if _jump_buffer > 0.0 and _coyote_timer > 0.0 and active:
 		_jump_buffer = 0.0
@@ -343,6 +349,10 @@ func respawn() -> void:
 func fire_flash() -> void:
 	kick = 1.0
 
+func add_shot_impulse(trauma: float, fov_punch: float) -> void:
+	_cam_trauma = minf(1.0, _cam_trauma + trauma)
+	_fov_kick = clampf(_fov_kick + fov_punch, -6.5, 6.5)
+
 func set_seated(seated: bool) -> void:
 	velocity = Vector3.ZERO
 	running = false
@@ -408,12 +418,15 @@ func scope_magnification() -> float:
 	return _base_fov / maxf(z_fov, 1.0) if z_fov > 0.0 else 1.0
 
 func _sync_camera(delta: float) -> void:
+	if delta > 0.0:
+		_cam_trauma = maxf(0.0, _cam_trauma - delta * 2.8)
+		_fov_kick = lerpf(_fov_kick, 0.0, 1.0 - exp(-12.0 * delta))
 	var zoom_fov := target_zoom_fov()
 	var scoped_aim := aiming and zoom_fov > 0.0
 	var fp_active := first_person or scoped_aim
 	var target_len := 0.0 if fp_active else (2.25 if aiming else 3.05)
 	var target_x := 0.0 if fp_active else (0.72 if aiming else 0.58)
-	var target_fov := zoom_fov if scoped_aim else (62.0 if aiming else (74.5 if running else _base_fov))
+	var target_fov := (zoom_fov if scoped_aim else (62.0 if aiming else (74.5 if running else _base_fov))) + _fov_kick
 	if delta <= 0.0:
 		shoulder.spring_length = target_len
 		shoulder.position.x = target_x
@@ -434,7 +447,11 @@ func _sync_camera(delta: float) -> void:
 		scope_blend = lerpf(scope_blend, target_scope, 1.0 - exp(-16.0 * delta))
 	actor.visible = face_camera.current or _cam_dist > 0.76
 	camera.global_position = shoulder.to_global(Vector3(0.0, 0.0, _cam_dist))
-	camera.global_basis = (shoulder.global_basis * Basis(Vector3.RIGHT, kick * 0.015)).orthonormalized()
+	var shake := _cam_trauma * _cam_trauma
+	var shake_x := (randf_range(-1.0, 1.0) * 0.022) * shake
+	var shake_y := (randf_range(-1.0, 1.0) * 0.022) * shake
+	var shake_z := (randf_range(-1.0, 1.0) * 0.030) * shake
+	camera.global_basis = (shoulder.global_basis * Basis.from_euler(Vector3(kick * 0.015 + shake_x, shake_y, shake_z))).orthonormalized()
 
 func _process(delta: float) -> void:
 	if camera.current:

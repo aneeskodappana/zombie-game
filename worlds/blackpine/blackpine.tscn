@@ -1,4 +1,4 @@
-[gd_scene load_steps=24 format=3]
+[gd_scene load_steps=25 format=3]
 
 [ext_resource type="Script" path="res://worlds/blackpine/blackpine_world.gd" id="1"]
 [ext_resource type="Script" path="res://actors/enemies/enemy_data.gd" id="2"]
@@ -11,9 +11,6 @@
 [ext_resource type="Resource" path="res://actors/enemies/data/torn_shirt.tres" id="e3"]
 [ext_resource type="Resource" path="res://actors/enemies/data/blouse.tres" id="e4"]
 [ext_resource type="Resource" path="res://actors/enemies/data/sleeveless.tres" id="e5"]
-[ext_resource type="Resource" path="res://actors/enemies/data/beast.tres" id="e6"]
-[ext_resource type="Resource" path="res://actors/enemies/data/crawler.tres" id="e7"]
-[ext_resource type="Resource" path="res://actors/enemies/data/wraith.tres" id="e8"]
 [ext_resource type="Resource" path="res://actors/enemies/data/warzombie.tres" id="e9"]
 [ext_resource type="Resource" path="res://actors/enemies/data/zombiegirl.tres" id="e10"]
 [ext_resource type="Resource" path="res://actors/enemies/data/copzombie.tres" id="e11"]
@@ -23,6 +20,10 @@
 [ext_resource type="Resource" path="res://actors/enemies/data/skeletonzombie.tres" id="e15"]
 [ext_resource type="Resource" path="res://actors/enemies/data/parasite.tres" id="e16"]
 [ext_resource type="Resource" path="res://actors/enemies/data/romero.tres" id="e17"]
+[ext_resource type="Resource" path="res://actors/enemies/data/girlscout.tres" id="e18"]
+[ext_resource type="Resource" path="res://actors/enemies/data/mremireh.tres" id="e19"]
+[ext_resource type="Resource" path="res://actors/enemies/data/whiteclown.tres" id="e20"]
+[ext_resource type="Resource" path="res://actors/enemies/data/maw.tres" id="e21"]
 
 [node name="BlackpineRidge" type="Node3D"]
 script = ExtResource("1")
@@ -30,13 +31,13 @@ display_name = "Blackpine Ridge"
 subtitle = "Shelter 07"
 cutaway = ExtResource("4")
 survival = ExtResource("3")
-wave_enemies = Array[ExtResource("2")]([ExtResource("e9"), ExtResource("e11"), ExtResource("e10"), ExtResource("e0"), ExtResource("e12"), ExtResource("e1"), ExtResource("e14"), ExtResource("e15"), ExtResource("e16"), ExtResource("e13"), ExtResource("e17"), ExtResource("e2"), ExtResource("e3"), ExtResource("e4"), ExtResource("e5")])
-roaming_enemies = Array[ExtResource("2")]([ExtResource("e6"), ExtResource("e7"), ExtResource("e8")])
+wave_enemies = Array[ExtResource("2")]([ExtResource("e9"), ExtResource("e11"), ExtResource("e10"), ExtResource("e18"), ExtResource("e19"), ExtResource("e0"), ExtResource("e12"), ExtResource("e1"), ExtResource("e14"), ExtResource("e20"), ExtResource("e15"), ExtResource("e16"), ExtResource("e13"), ExtResource("e21"), ExtResource("e17"), ExtResource("e2"), ExtResource("e3"), ExtResource("e4"), ExtResource("e5")])
+roaming_enemies = Array[ExtResource("2")]([])
 roaming_interval = Vector2(7, 12)
 roaming_distance = Vector2(34, 58)
 enemy_floor_height = 1.0
 wave_message = "Beyond the fence. Infected among the pines."
-navigation_bounds = AABB(-128, -5, -184, 256, 18, 214)
+navigation_bounds = AABB(-148, -5, -184, 296, 18, 224)
 kill_height = -30.0
 
 [node name="PlayerStart" type="Marker3D" parent="."]
@@ -142,7 +143,7 @@ id = &"exercise"
 display_name = "Weights"
 
 [node name="Shed" type="Marker3D" parent="Stations"]
-position = Vector3(-10.6, 3.37, -20.6)
+position = Vector3(-10.6, 3.37, -22.2)
 script = ExtResource("5")
 id = &"shed"
 display_name = "Pump shed"

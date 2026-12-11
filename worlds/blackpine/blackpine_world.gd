@@ -14,8 +14,10 @@ var trees := Node3D.new()
 var weather_rig: Node3D
 var rain_particles: GPUParticles3D
 var storm_rain_particles: GPUParticles3D
+var rain_mist_particles: GPUParticles3D
 var snow_particles: GPUParticles3D
 var rain_audio: AudioStreamPlayer
+var storm_wind_audio: AudioStreamPlayer
 var thunder_audio: AudioStreamPlayer
 var lightning_timer := 10.0
 var lightning_flash := 0.0
@@ -32,33 +34,54 @@ var _base_fog_color := Color("#182530")
 var _base_fog_density := 0.0085
 var _rain_shader_mat: ShaderMaterial
 var _storm_rain_mat: ShaderMaterial
+var _rain_mist_mat: ShaderMaterial
+var _rain_splashes: Array[Dictionary] = []
+var _rain_splash_cursor := 0
+var _rain_splash_acc := 0.0
 var _bolt_rig: Node3D
 var _bolt_mesh: MeshInstance3D
 var _bolt_mat: StandardMaterial3D
 var _storm_rng := RandomNumberGenerator.new()
 var _lightning_pulses := 0
 var _lightning_pulse_timer := 0.0
+var _in_bunker_view := true
 const STORM_INTERVAL_MIN := 65.0
 const STORM_INTERVAL_MAX := 125.0
 const STORM_DURATION_MIN := 18.0
 const STORM_DURATION_MAX := 32.0
+const FLOOD_DRY_Y := 2.02
+const FLOOD_PEAK_MIN := 2.86
+const FLOOD_PEAK_MAX := 2.98
+const FLOOD_INTERVAL_MIN := 720.0
+const FLOOD_INTERVAL_MAX := 1320.0
+const FLOOD_DURATION_MIN := 45.0
+const FLOOD_DURATION_MAX := 110.0
+var flood_active := false
+var flood_level := FLOOD_DRY_Y
+var flood_target := FLOOD_DRY_Y
+var flood_remaining := 0.0
+var flood_cooldown := 840.0
+var _flood_mesh: MeshInstance3D
+var _flood_mat: ShaderMaterial
 const DISTANT_FIRE := Vector2(17.5, -76.0)
 const WATCHTOWER := Vector2(13.8, -25.5)
 const WATCHTOWER_SIZE := 3.2
 const WATCHTOWER_HEIGHT := 3.55
 const SOIL_TERRAIN := preload("res://worlds/blackpine/soil_terrain.gd")
+const SURVIVOR_OUTPOST := preload("res://worlds/blackpine/survivor_outpost.gd")
+const KERALA := preload("res://worlds/blackpine/kerala_style.gd")
 const WILD_ANIMAL := preload("res://actors/wildlife/wild_animal.gd")
 const RESCUE_ANIMAL := preload("res://actors/wildlife/rescue_animal.gd")
 const CROW := preload("res://actors/wildlife/crow.gd")
+var outposts: Array[Dictionary] = []
+const REAL_PALM_GLB_1 := "res://art/forest/trees/real-coconut-palm-1.glb"
+const REAL_PALM_GLB_2 := "res://art/forest/trees/real-coconut-palm-2.glb"
+const REAL_PALM_GLB_3 := "res://art/forest/trees/real-coconut-palm-3.glb"
+const REAL_JUNGLE_TREE_GLB := "res://art/forest/trees/real-jungle-tree.glb"
+const REAL_BANANA_CLUMP_GLB := "res://art/forest/trees/real-banana-clump.glb"
+const REAL_BANANA_TREE_GLB := "res://art/forest/trees/real-banana-tree.glb"
 const TREE_VARIETIES := [
-	{"scene": "res://art/forest/trees/BirchTree_1.glb", "base_h": 3.57, "radius": 0.20, "tint": Color(0.50, 0.55, 0.46)},
-	{"scene": "res://art/forest/trees/BirchTree_3.glb", "base_h": 3.50, "radius": 0.20, "tint": Color(0.48, 0.54, 0.44)},
-	{"scene": "res://art/forest/trees/BirchTree_Dead_1.glb", "base_h": 3.35, "radius": 0.19, "tint": Color(0.44, 0.41, 0.37)},
-	{"scene": "res://art/forest/trees/CommonTree_1.glb", "base_h": 2.68, "radius": 0.24, "tint": Color(0.46, 0.56, 0.44)},
-	{"scene": "res://art/forest/trees/CommonTree_Autumn_2.glb", "base_h": 2.74, "radius": 0.24, "tint": Color(0.54, 0.42, 0.34)},
-	{"scene": "res://art/forest/trees/CommonTree_Dead_1.glb", "base_h": 2.60, "radius": 0.22, "tint": Color(0.44, 0.41, 0.37)},
-	{"scene": "res://art/forest/trees/Willow_1.glb", "base_h": 2.95, "radius": 0.24, "tint": Color(0.44, 0.54, 0.43)},
-	{"scene": "res://art/forest/trees/Willow_Dead_2.glb", "base_h": 2.95, "radius": 0.22, "tint": Color(0.44, 0.42, 0.38)},
+	{"scene": REAL_JUNGLE_TREE_GLB, "base_h": 7.8, "radius": 0.34, "tint": Color.WHITE},
 ]
 const REAL_PINE_GLTF := "res://art/forest/real_trees/pine_sapling_small/pine_sapling_small_1k.gltf"
 const REAL_FIR_GLTF := "res://art/forest/real_trees/fir_sapling/fir_sapling_1k.gltf"
@@ -71,8 +94,15 @@ const VINTAGE_LIGHT := preload("res://art/fixtures/vintage-ceiling-light.glb")
 const WALL_LANTERN := preload("res://art/fixtures/gold-wall-lantern.glb")
 const AMBER_PENDANT := preload("res://art/fixtures/amber-pendant.glb")
 const COOP_CHICKEN := preload("res://art/fixtures/coop-chicken.glb")
+const STILT_HUT_SCENE := preload("res://art/fixtures/kerala-stilt-hut.glb")
+const HARVEST_STALL_SCENE := preload("res://art/fixtures/harvest-stall.glb")
+const RECON_JEEP_SCENE := preload("res://art/vehicles/recon-jeep.glb")
+const VILLAGE_ELDER_SCENE := preload("res://art/characters/village-elder.glb")
+const VILLAGE_GENTLEMAN_SCENE := preload("res://art/characters/village-gentleman.glb")
 const OVERGROWN_WRECK := preload("res://art/vehicles/overgrown-wreck.glb")
 const RUST_WRECK := preload("res://art/vehicles/rust-garden-wreck.glb")
+const HEAVY_MG_MODEL := preload("res://art/sidearm/heavy-machine-gun.glb")
+const GRASS_SHADER := preload("res://worlds/blackpine/forest_grass.gdshader")
 const DAWN := 360.0
 const NIGHTFALL := 1090.0
 const FENCE_LINE := -28.1
@@ -103,6 +133,16 @@ var tower_ammo_mid_display: Node3D
 var tower_ammo_mid_collected := false
 var tower_level1_y := 6.05
 var tower_deck_y := 8.45
+var _mg_root: Node3D
+var _mg_yaw_pivot: Node3D
+var _mg_pitch_pivot: Node3D
+var _mg_barrel_slide: Node3D
+var _mg_muzzle: Marker3D
+var _mg_cam_anchor: Marker3D
+var _mg_flash: OmniLight3D
+var _mg_flash_timer := 0.0
+var _mg_ammo_dump: Node3D
+var _mg_base_pos := Vector3.ZERO
 var _roadblocks: Array[Vector2] = []
 var _pole_records: Array[Dictionary] = []
 var _spark_lights: Array[Dictionary] = []
@@ -140,6 +180,7 @@ func build() -> void:
 	_build_clues()
 	_vehicle_blockers()
 	_build_weather()
+	_build_flood()
 	_build_distant_fire()
 
 func make_material(color: Color, texture: Texture2D = null, repeat := 1.0, normal: Texture2D = null) -> StandardMaterial3D:
@@ -160,8 +201,33 @@ func make_material(color: Color, texture: Texture2D = null, repeat := 1.0, norma
 func _create_materials() -> void:
 	material.concrete = make_material(Color("#958e82"), preload("res://art/realistic/concrete.png"), 0.52, preload("res://art/realistic/concrete-normal.png"))
 	material.floor = make_material(Color("#918c7f"), preload("res://art/realistic/concrete.png"), 0.73, preload("res://art/realistic/concrete-normal.png"))
+	material.plaster = make_material(Color("#cfc7b7"), preload("res://art/realistic/concrete.png"), 0.85, preload("res://art/realistic/concrete-normal.png"))
+	material.sage_wall = make_material(Color("#6b7967"), preload("res://art/realistic/concrete.png"), 0.80, preload("res://art/realistic/concrete-normal.png"))
 	material.wood = make_material(Color("#aa855f"), preload("res://art/realistic/wood.png"), 0.64, preload("res://art/realistic/wood-normal.png"))
+	material.hardwood = make_material(Color("#8d6441"), preload("res://art/realistic/wood.png"), 1.15, preload("res://art/realistic/wood-normal.png"))
+	material.hardwood.roughness = 0.60
+	material.cedar = make_material(Color("#a87044"), preload("res://art/realistic/wood.png"), 0.95, preload("res://art/realistic/wood-normal.png"))
+	material.cedar.roughness = 0.76
+	material.barnwood = make_material(Color("#66513e"), preload("res://art/realistic/wood.png"), 0.68, preload("res://art/realistic/wood-normal.png"))
 	material.steel = make_material(Color("#8b8880"), preload("res://art/realistic/metal.png"), 0.69, preload("res://art/realistic/metal-normal.png"))
+	material.brushed_steel = make_material(Color("#9da4ab"), preload("res://art/realistic/brushed-steel.png"), 0.85, preload("res://art/realistic/brushed-steel-normal.png"))
+	material.brushed_steel.metallic = 0.55
+	material.brushed_steel.roughness = 0.42
+	material.canvas = make_material(Color("#b6ac94"), preload("res://art/realistic/canvas.png"), 0.92, preload("res://art/realistic/canvas-normal.png"))
+	material.olive_canvas = make_material(Color("#546148"), preload("res://art/realistic/canvas.png"), 0.92, preload("res://art/realistic/canvas-normal.png"))
+	material.rug_warm = make_material(Color("#7c4739"), preload("res://art/realistic/canvas.png"), 1.40, preload("res://art/realistic/canvas-normal.png"))
+	material.leather = make_material(Color("#593d2d"), preload("res://art/realistic/leather.png"), 1.10, preload("res://art/realistic/leather-normal.png"))
+	material.leather.roughness = 0.65
+	material.tile = make_material(Color("#5d6e74"), preload("res://art/realistic/concrete.png"), 1.85, preload("res://art/realistic/concrete-normal.png"))
+	material.tile.roughness = 0.36
+	material.rubber_mat = make_material(Color("#272b2d"), preload("res://art/realistic/concrete.png"), 1.40)
+	material.rubber_mat.roughness = 0.85
+	material.ceramic = make_material(Color("#dfd9ce"))
+	material.ceramic.roughness = 0.30
+	material.glass = make_material(Color(0.68, 0.82, 0.84, 0.28))
+	material.glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.glass.roughness = 0.08
+	material.glass.metallic = 0.12
 	material.slate = make_material(Color("#343c39"))
 	material.sand = make_material(Color("#69594e"), preload("res://art/realistic/soil.png"), 0.52, preload("res://art/realistic/forest-floor-normal.png"))
 	material.soil = make_material(Color("#666c5c"), preload("res://art/realistic/forest-floor.png"), 0.49, preload("res://art/realistic/forest-floor-normal.png"))
@@ -189,6 +255,7 @@ func _create_materials() -> void:
 	material.panel = make_material(Color("#263f61"))
 	material.panel.roughness = 0.27
 	material.panel.metallic = 0.38
+	KERALA.register_materials(self)
 
 func _environment() -> void:
 	sky = Environment.new()
@@ -242,10 +309,10 @@ func set_time_of_day(minutes: float) -> void:
 	var sun_progress := clampf((minutes - DAWN) / (NIGHTFALL - DAWN), 0, 1)
 	var light_from := direction.lerp(Vector3(-0.45 + sun_progress * 0.9, 0.76, -0.48).normalized(), day_amount).normalized()
 	moon.look_at(-light_from, Vector3.UP)
-	_base_moon_color = Color("#a9bee6").lerp(Color("#dbd4bf"), day_amount)
-	_base_moon_energy = lerpf(0.40, 0.91, day_amount) * (1.0 - storm_intensity * 0.25)
-	_base_ambient_energy = lerpf(0.22, 0.36, day_amount) * (1.0 - storm_intensity * 0.18)
-	_base_fog_color = Color("#182630").lerp(Color("#65736d"), day_amount).lerp(Color("#0f1720"), storm_intensity * 0.45)
+	_base_moon_color = Color("#b8c9e4").lerp(Color("#ffe2b0"), day_amount)
+	_base_moon_energy = lerpf(0.42, 0.98, day_amount) * (1.0 - storm_intensity * 0.25)
+	_base_ambient_energy = lerpf(0.24, 0.40, day_amount) * (1.0 - storm_intensity * 0.18)
+	_base_fog_color = Color("#182b27").lerp(Color("#6b8572"), day_amount).lerp(Color("#0f1a1c"), storm_intensity * 0.45)
 	_apply_weather_lighting()
 
 func box(at: Vector3, size: Vector3, surface: Material, parent: Node3D = null, solid := false) -> MeshInstance3D:
@@ -317,17 +384,38 @@ func _sign(_text: String, _at: Vector3, _angle := 0.0, _size := 42, _parent: Nod
 	pass
 
 func wall_x(a: float, b: float, z: float, floor_y := 0.0, height := BUNKER_WALL_H) -> void:
-	box(Vector3((a + b) * 0.5, floor_y + height * 0.5, z), Vector3(b - a, height, 0.21), material.concrete, self, true)
-	box(Vector3((a + b) * 0.5, floor_y + 0.15, z), Vector3(b - a, 0.13, 0.25), material.steel)
+	box(Vector3((a + b) * 0.5, floor_y + height * 0.5, z), Vector3(b - a, height, 0.21), material.lime_plaster, self, true)
+	box(Vector3((a + b) * 0.5, floor_y + 0.16, z), Vector3(b - a, 0.24, 0.24), material.laterite)
 
 func wall_z(a: float, b: float, x: float, floor_y := 0.0, height := BUNKER_WALL_H) -> void:
-	box(Vector3(x, floor_y + height * 0.5, (a + b) * 0.5), Vector3(0.21, height, b - a), material.concrete, self, true)
+	box(Vector3(x, floor_y + height * 0.5, (a + b) * 0.5), Vector3(0.21, height, b - a), material.lime_plaster, self, true)
+	box(Vector3(x, floor_y + 0.16, (a + b) * 0.5), Vector3(0.24, 0.24, b - a), material.laterite)
 
-func _door(x: float, z: float, title: String) -> void:
+func _door(x: float, z: float, title: String, door_id: StringName = &"", door_label := "", style := "wood", swing_into_neg_z := true) -> void:
 	for dx in [-0.84, 0.84]:
 		box(Vector3(x + dx, 1.40, z), Vector3(0.14, 2.80, 0.29), material.wood)
 	box(Vector3(x, 2.79, z), Vector3(1.82, 0.15, 0.29), material.wood)
 	_sign(title, Vector3(x, 3.04, z + 0.17), 0, 34)
+	if not door_id.is_empty():
+		add_door({
+			"id": door_id,
+			"label": door_label if not door_label.is_empty() else title.capitalize() + " door",
+			"position": Vector3(x, 0.0, z),
+			"width": 1.54,
+			"height": 2.71,
+			"style": style,
+			"swing_into_neg_z": swing_into_neg_z,
+		})
+
+func add_door(spec: Dictionary, parent: Node3D = null) -> Node3D:
+	var door: Node3D = HINGED_DOOR.new()
+	door.name = str(spec.get("id", "Door"))
+	var host: Node3D = self if parent == null else parent
+	host.add_child(door)
+	door.position = spec.get("position", Vector3.ZERO)
+	door.rotation.y = float(spec.get("yaw", 0.0))
+	door.setup(self, spec, material)
+	return register_door(door)
 
 func _spawn_lantern_mesh(at: Vector3, angle: float, scale_factor := 0.38, vis_end := 75.0, parent: Node3D = null) -> Node3D:
 	var fixture := WALL_LANTERN.instantiate() as Node3D
@@ -381,44 +469,127 @@ func _amber_pendant(at: Vector3) -> void:
 	light(at - Vector3(0, 0.62, 0), Color("#ffa95d"), 1.80, 6.0)
 
 func _bunker() -> void:
+	# Main bunker floor & concrete slab roof.
 	box(Vector3(0, -0.16, -0.8), Vector3(28.2, 0.32, 11.8), material.floor, self, true)
 	box(Vector3(0, 4.44, -0.92), Vector3(28.2, 0.34, 11.55), material.concrete, self, true)
+	# Perimeter bunker walls.
 	wall_z(-6.7, 5.12, -14.1)
 	wall_z(-6.7, 5.12, 14.1)
 	wall_x(-14.1, -1.30, -6.65)
 	wall_x(1.30, 14.1, -6.65)
 	wall_x(-14.1, -1.3, 5.02)
 	wall_x(1.3, 14.1, 5.02)
-	for x in [-8.0, -3.0, 3.0, 8.0]:
-		wall_z(-6.65, 0.92, x)
-	var doors := [[-11.1, "GROW ROOM"], [-5.55, "CHICKEN COOP"], [0.0, "HATCH"], [5.7, "QUARTERS"], [11.3, "RADIO ROOM"]]
-	var left := -14.1
-	for entry in doors:
-		var x: float = entry[0]
-		wall_x(left, x - 0.8, 0.92)
-		box(Vector3(x, 3.60, 0.92), Vector3(1.61, 1.50, 0.21), material.concrete, self, true)
-		_door(x, 0.92, entry[1])
-		left = x + 0.8
-	wall_x(left, 14.1, 0.92)
-	for x in [-11.6, -7.7, -3.8, 0.0, 3.9, 7.8, 11.7]:
-		box(Vector3(x, 4.18, 2.98), Vector3(0.17, 0.16, 4.02), material.wood)
-		_ceiling_light(Vector3(x, 4.10, 2.7), Color("#ffbd76"), 7.2)
+	# Interior room dividers at varied positions so rooms aren't uniform boxes.
+	wall_z(-6.65, 0.92, -7.8)
+	wall_z(-6.65, 0.92, -3.0)
+	wall_z(-6.65, 0.92, 3.0)
+	wall_z(-6.65, 0.92, 9.3)
+
+	# --- Varied Hallway Frontage (z = 0.92) ---
+	# 1) Grow Room (-14.1..-7.8): glazed conservatory wall with wide cedar archway at x = -11.0.
+	box(Vector3(-12.95, 0.50, 0.92), Vector3(2.30, 1.00, 0.21), material.sage_wall, self, true)
+	box(Vector3(-8.90, 0.50, 0.92), Vector3(2.20, 1.00, 0.21), material.sage_wall, self, true)
+	box(Vector3(-12.95, 2.05, 0.92), Vector3(2.10, 2.05, 0.06), material.glass)
+	box(Vector3(-8.90, 2.05, 0.92), Vector3(2.00, 2.05, 0.06), material.glass)
+	box(Vector3(-12.95, 3.70, 0.92), Vector3(2.30, 1.30, 0.21), material.sage_wall, self, true)
+	box(Vector3(-8.90, 3.70, 0.92), Vector3(2.20, 1.30, 0.21), material.sage_wall, self, true)
+	box(Vector3(-11.0, 3.60, 0.92), Vector3(1.85, 1.50, 0.21), material.sage_wall, self, true)
+	_door(-11.0, 0.92, "GROW ROOM", &"door_grow_room", "Grow Room door", "conservatory", true)
+
+	# 2) Chicken Coop (-7.8..-3.0): rustic stone knee-wall + wire-mesh barn screen + Dutch door at x = -5.4.
+	box(Vector3(-6.95, 0.54, 0.92), Vector3(1.70, 1.08, 0.21), material.barnwood, self, true)
+	box(Vector3(-3.85, 0.54, 0.92), Vector3(1.70, 1.08, 0.21), material.barnwood, self, true)
+	var coop_mesh_l := MeshInstance3D.new()
+	coop_mesh_l.mesh = _grid_mesh(1.62, 1.72, 0.20, 0.018)
+	coop_mesh_l.material_override = material.steel
+	coop_mesh_l.position = Vector3(-6.95, 1.96, 0.92)
+	add_child(coop_mesh_l)
+	var coop_mesh_r := MeshInstance3D.new()
+	coop_mesh_r.mesh = _grid_mesh(1.62, 1.72, 0.20, 0.018)
+	coop_mesh_r.material_override = material.steel
+	coop_mesh_r.position = Vector3(-3.85, 1.96, 0.92)
+	add_child(coop_mesh_r)
+	box(Vector3(-5.40, 3.60, 0.92), Vector3(4.80, 1.50, 0.21), material.barnwood, self, true)
+	_door(-5.4, 0.92, "CHICKEN COOP", &"door_chicken_coop", "Chicken Coop door", "barn_dutch", true)
+
+	# 3) Central Verandah Hallway Airlock (-3.0..3.0): carved teak double doors.
+	wall_x(-3.0, -1.2, 0.92)
+	wall_x(1.2, 3.0, 0.92)
+	box(Vector3(0.0, 3.62, 0.92), Vector3(2.40, 1.46, 0.24), material.lime_plaster, self, true)
+	for bx in [-1.22, 1.22]:
+		box(Vector3(bx, 1.45, 0.92), Vector3(0.18, 2.90, 0.30), material.teak)
+	box(Vector3(0.0, 2.86, 0.92), Vector3(2.62, 0.16, 0.30), material.teak)
+	add_door({
+		"id": &"door_airlock",
+		"label": "Main Hall door",
+		"position": Vector3(0.0, 0.0, 0.92),
+		"width": 2.26,
+		"height": 2.78,
+		"double_leaf": true,
+		"style": "kerala_teak",
+		"swing_into_neg_z": true,
+	})
+
+	# 4) Living Quarters (3.0..9.3): warm plastered wall, teak doorway at x = 4.6.
+	box(Vector3(3.40, 2.175, 0.92), Vector3(0.80, 4.35, 0.21), material.lime_plaster, self, true)
+	box(Vector3(4.60, 3.60, 0.92), Vector3(1.62, 1.50, 0.21), material.lime_plaster, self, true)
+	_door(4.6, 0.92, "QUARTERS", &"door_quarters", "Quarters door", "kerala_teak", true)
+	box(Vector3(7.35, 0.56, 0.92), Vector3(3.90, 1.12, 0.21), material.plaster, self, true)
+	box(Vector3(7.35, 1.98, 0.92), Vector3(2.40, 1.65, 0.06), material.glass)
+	box(Vector3(5.85, 1.98, 0.92), Vector3(0.90, 1.68, 0.21), material.plaster, self, true)
+	box(Vector3(8.85, 1.98, 0.92), Vector3(0.90, 1.68, 0.21), material.plaster, self, true)
+	box(Vector3(7.35, 3.60, 0.92), Vector3(3.90, 1.50, 0.21), material.plaster, self, true)
+
+	# 5) Radio Room (9.3..14.1): steel-clad comms bulkhead with off-center door at x = 11.2.
+	wall_x(9.3, 10.4, 0.92)
+	box(Vector3(11.2, 3.60, 0.92), Vector3(1.61, 1.50, 0.21), material.concrete, self, true)
+	_door(11.2, 0.92, "RADIO ROOM", &"door_radio_room", "Radio Room door", "steel", true)
+	box(Vector3(13.05, 0.62, 0.92), Vector3(2.10, 1.24, 0.21), material.slate, self, true)
+	box(Vector3(13.05, 1.92, 0.92), Vector3(1.65, 1.30, 0.06), material.glass)
+	box(Vector3(13.05, 3.45, 0.92), Vector3(2.10, 1.80, 0.21), material.concrete, self, true)
+
+	# --- Hallway & Stair Details ---
+	for x in [-11.0, -3.5, 3.5, 11.0]:
+		box(Vector3(x, 4.18, 2.98), Vector3(0.20, 0.20, 4.02), material.teak)
+		_ceiling_light(Vector3(x, 4.10, 2.7), Color("#ffbd76"), 7.8)
 	_wall_lantern(Vector3(-3.62, 2.28, 1.027), -PI * 0.5)
-	_wall_lantern(Vector3(3.84, 2.28, 1.027), -PI * 0.5)
+	_wall_lantern(Vector3(4.05, 2.28, 1.027), -PI * 0.5)
+	_wall_lantern(Vector3(10.55, 2.28, 1.027), -PI * 0.5)
 	for z in [1.42, 4.53]:
 		for index in range(2):
-			var pipe := cylinder(Vector3(0, 4.12 + index * 0.105, z), 0.044, 27.9, material.rust)
+			var pipe := cylinder(Vector3(0, 4.12 + index * 0.105, z), 0.044, 27.9, material.teak)
 			pipe.rotation.z = PI * 0.5
+	# Hallway bench, storage rack & safety details along south wall (away from stair opening -1.3..1.3).
+	box(Vector3(-6.4, 0.44, 4.58), Vector3(2.10, 0.10, 0.55), material.hardwood, self, true)
+	for lx in [-7.3, -5.5]:
+		box(Vector3(lx, 0.21, 4.58), Vector3(0.10, 0.42, 0.48), material.steel)
+	_shelf(Vector3(6.6, 0.0, 4.65), 2.1, 1.75)
+	cylinder(Vector3(-1.95, 1.25, 4.80), 0.09, 0.65, material.rust)
 	_sign("UTILITY LEVEL", Vector3(0, 3.92, 4.89), PI, 38)
 	_sign("BLACKPINE RIDGE", Vector3(0, 3.92, -6.52), 0, 36)
+
 	_grow_room()
 	_coop()
+	_hatch_vestibule()
 	_quarters()
 	_radio()
 	_utility()
 	_stairs(Vector3(0, 0, -6.68), Vector3(0, 2.50, -12.80), 2.6, 15, 3.72)
 	box(Vector3(0, 4.08, -6.65), Vector3(2.81, 0.56, 0.22), material.concrete, self, true)
 	_stairs(Vector3(0, 0, 5.02), Vector3(0, -1.65, 8.9), 2.6, 12, 4.16)
+	box(Vector3(0.0, 3.60, 5.02), Vector3(2.60, 1.50, 0.21), material.concrete, self, true)
+	for ux in [-1.23, 1.23]:
+		box(Vector3(ux, 1.43, 5.02), Vector3(0.14, 2.86, 0.27), material.brushed_steel)
+	add_door({
+		"id": &"door_utility",
+		"label": "Utility Level door",
+		"position": Vector3(0.0, 0.0, 5.02),
+		"width": 2.32,
+		"height": 2.85,
+		"double_leaf": true,
+		"style": "steel",
+		"swing_into_neg_z": true,
+	})
 
 func _stairs(from: Vector3, to: Vector3, width: float, steps: int, headroom := 3.95) -> void:
 	var delta := to - from
@@ -476,32 +647,64 @@ func _shelf(at: Vector3, width: float, height: float) -> void:
 			box(at + Vector3(x, y + 0.14, 0), Vector3(width * (0.1 + (i % 2) * 0.035), 0.2 + (i % 3) * 0.045, 0.26), material.tan if (i + row) % 2 == 0 else material.rust)
 
 func _grow_room() -> void:
-	_ceiling_light(Vector3(-11.1, 4.24, -1.75), Color("#ffdabb"), 7.2)
-	for x in [-13.17, -9.17]:
-		box(Vector3(x, 0.37, -3.6), Vector3(1.35, 0.72, 3.75), material.wood, self, true)
-		box(Vector3(x, 0.747, -3.6), Vector3(1.24, 0.06, 3.59), material.sand)
-		box(Vector3(x, 2.45, -3.6), Vector3(0.23, 0.10, 3.58), material.purple)
-		light(Vector3(x, 2.36, -4.0), Color("#e7aaff"), 0.88, 3.6)
+	_ceiling_light(Vector3(-11.0, 4.24, -1.85), Color("#ffdabb"), 7.4)
+	# Cedar slatted floor deck & drainage grate down center aisle.
+	box(Vector3(-11.0, 0.015, -2.95), Vector3(5.9, 0.03, 7.1), material.cedar)
+	box(Vector3(-11.15, 0.034, -2.95), Vector3(0.45, 0.012, 6.2), material.brushed_steel)
+	# Sage-painted interior wall lining & overhead misting pipe.
+	box(Vector3(-13.97, 2.15, -2.95), Vector3(0.05, 4.20, 7.2), material.sage_wall)
+	var mist_pipe := cylinder(Vector3(-11.1, 3.55, -3.6), 0.035, 5.2, material.brushed_steel)
+	mist_pipe.rotation.z = PI * 0.5
+	for x in [-13.12, -9.05]:
+		box(Vector3(x, 0.37, -3.6), Vector3(1.32, 0.72, 3.75), material.cedar, self, true)
+		box(Vector3(x, 0.747, -3.6), Vector3(1.20, 0.06, 3.59), material.sand)
+		# Suspended UV grow lamp hood on steel rods.
+		box(Vector3(x, 2.48, -3.6), Vector3(0.32, 0.08, 3.60), material.brushed_steel)
+		box(Vector3(x, 2.42, -3.6), Vector3(0.20, 0.04, 3.48), material.purple)
+		for rz in [-5.1, -2.1]:
+			cylinder(Vector3(x, 3.35, rz), 0.018, 1.75, material.steel)
+		light(Vector3(x, 2.32, -4.0), Color("#e7aaff"), 0.92, 3.8)
 		for row in range(2):
 			for i in range(8):
-				var at := Vector3(x - 0.28 + row * 0.54, 0.82, -5.12 + i * 0.44)
-				round_piece(at, Vector3(0.38, 0.21, 0.28), material.green)
-				var leaf := round_piece(at + Vector3(0.08, 0.08, 0.04), Vector3(0.25, 0.12, 0.20), material.bright_leaf)
-				leaf.rotation.z = (i % 5 - 2) * 0.27
-	_shelf(Vector3(-11.2, 0, -6.31), 1.8, 1.7)
+				var at := Vector3(x - 0.28 + row * 0.54, 0.78, -5.12 + i * 0.44)
+				cylinder(at + Vector3(0, 0.08, 0), 0.025, 0.16, material.cedar)
+				for lf in range(3):
+					var leaf := box(at + Vector3(0, 0.14 + lf * 0.045, 0), Vector3(0.24, 0.02, 0.09), material.green if lf % 2 == 0 else material.bright_leaf)
+					leaf.rotation.y = float(lf) * 1.05 + float(i) * 0.45
+					leaf.rotation.z = 0.28
+	# Potting table & terracotta pots along west back corner.
+	_table(Vector3(-11.1, 0, -6.15), 2.1, 0.62, 0.78)
+	for px in [-11.7, -11.2, -10.6]:
+		cylinder(Vector3(px, 0.90, -6.15), 0.10, 0.14, material.rust, null, 0.13)
+	_shelf(Vector3(-13.50, 0, -0.55), 0.42, 1.72)
 
 func _coop() -> void:
-	_ceiling_light(Vector3(-5.7, 4.24, -2.8), Color("#ffbf74"), 7.2)
-	box(Vector3(-5.5, 0.045, -4.8), Vector3(4.4, 0.09, 2.65), material.sand)
-	for x in [-7.5, -6.1, -4.9, -3.5]:
-		box(Vector3(x, 0.71, -4.2), Vector3(0.11, 1.41, 0.11), material.wood)
+	_ceiling_light(Vector3(-5.4, 4.24, -2.5), Color("#ffbf74"), 7.2)
+	# Barnwood wainscoting on side & back walls.
+	box(Vector3(-7.68, 1.25, -2.9), Vector3(0.05, 2.50, 7.2), material.barnwood)
+	box(Vector3(-3.12, 1.25, -2.9), Vector3(0.05, 2.50, 7.2), material.barnwood)
+	box(Vector3(-5.4, 1.25, -6.52), Vector3(4.5, 2.50, 0.05), material.barnwood)
+	# Straw & dirt pen bed.
+	box(Vector3(-5.4, 0.045, -4.8), Vector3(4.2, 0.09, 2.65), material.sand)
+	box(Vector3(-5.4, 0.055, -5.1), Vector3(3.6, 0.03, 1.80), material.canvas)
+	for x in [-7.4, -6.05, -4.75, -3.4]:
+		box(Vector3(x, 0.71, -4.2), Vector3(0.11, 1.41, 0.11), material.barnwood)
 	for row in range(6):
-		box(Vector3(-5.5, 0.19 + row * 0.19, -4.2), Vector3(4.04, 0.023, 0.035), material.steel)
+		box(Vector3(-5.4, 0.19 + row * 0.19, -4.2), Vector3(4.04, 0.023, 0.035), material.steel)
 	for col in range(21):
-		box(Vector3(-7.48 + col * 0.195, 0.66, -4.2), Vector3(0.02, 1.14, 0.02), material.steel)
+		box(Vector3(-7.38 + col * 0.195, 0.66, -4.2), Vector3(0.02, 1.14, 0.02), material.steel)
+	# Elevated nesting boxes along the back wall + hay bales in front corner.
+	for nx in [-6.5, -5.4, -4.3]:
+		box(Vector3(nx, 0.72, -6.18), Vector3(0.74, 0.56, 0.56), material.cedar, self, true)
+		box(Vector3(nx, 0.48, -5.92), Vector3(0.62, 0.05, 0.12), material.canvas)
+	box(Vector3(-3.75, 0.24, -1.95), Vector3(0.85, 0.48, 0.52), material.canvas, self, true)
+	box(Vector3(-3.82, 0.68, -2.02), Vector3(0.72, 0.40, 0.46), material.tan)
+	# Hanging poultry feeder bell.
+	cylinder(Vector3(-5.4, 1.45, -4.85), 0.015, 2.2, material.steel)
+	cylinder(Vector3(-5.4, 0.34, -4.85), 0.19, 0.22, material.rust, null, 0.09)
 	for index in range(3):
 		var chicken := COOP_CHICKEN.instantiate() as Node3D
-		chicken.position = Vector3(-6.65 + index * 1.15, 0.09, -4.96 - (index % 2) * 0.51)
+		chicken.position = Vector3(-6.55 + index * 1.10, 0.09, -4.96 - (index % 2) * 0.51)
 		chicken.rotation.y = [-0.95, 1.05, 0.55][index]
 		chicken.scale = Vector3.ONE * [0.98, 0.88, 1.06][index]
 		add_child(chicken)
@@ -510,40 +713,104 @@ func _coop() -> void:
 		peck.loop_mode = Animation.LOOP_LINEAR
 		animator.play(&"peck", -1, 0.89 + index * 0.09)
 		animator.seek(1.35 * index, true)
-	_shelf(Vector3(-5.4, 0, -6.28), 2.8, 1.45)
+
+func _hatch_vestibule() -> void:
+	_ceiling_light(Vector3(0.0, 4.24, -2.6), Color("#ffcf92"), 7.6)
+	# Kerala laterite dado + lime-plaster foyer & Athangudi terracotta runner.
+	box(Vector3(-2.86, 0.62, -2.85), Vector3(0.06, 1.24, 7.2), material.laterite)
+	box(Vector3(2.86, 0.62, -2.85), Vector3(0.06, 1.24, 7.2), material.laterite)
+	box(Vector3(0.0, 0.018, -2.85), Vector3(2.35, 0.03, 7.2), material.athangudi)
+	# Teakwood veranda bench + brass Nilavilakku lamp & Uruli bowl flanking front steps.
+	box(Vector3(-2.35, 0.44, -2.2), Vector3(0.55, 0.09, 1.65), material.teak, self, true)
+	for bz in [-2.85, -1.55]:
+		box(Vector3(-2.35, 0.22, bz), Vector3(0.48, 0.44, 0.09), material.laterite)
+	KERALA.build_nilavilakku(self, self, Vector3(-2.15, 0.02, -5.65), 1.1, true)
+	KERALA.build_uruli(self, self, Vector3(2.15, 0.02, -5.35), 0.44)
+	box(Vector3(2.82, 1.65, -2.4), Vector3(0.06, 1.10, 1.75), material.teak)
+	box(Vector3(2.78, 1.65, -2.4), Vector3(0.02, 0.94, 1.56), material.canvas)
+	# Carved teak archway header at north stairs.
+	box(Vector3(-1.42, 1.45, -6.65), Vector3(0.20, 2.90, 0.32), material.teak)
+	box(Vector3(1.42, 1.45, -6.65), Vector3(0.20, 2.90, 0.32), material.teak)
 
 func _quarters() -> void:
-	_amber_pendant(Vector3(5.85, 4.24, -2.52))
-	for x in [6.07, 7.20]:
-		box(Vector3(x, 0.24, -4.68), Vector3(0.11, 0.46, 2.5), material.wood)
-	box(Vector3(6.63, 0.47, -4.67), Vector3(1.28, 0.20, 2.5), material.wood, self, true)
-	box(Vector3(6.63, 0.65, -4.67), Vector3(1.23, 0.18, 2.43), material.tan)
-	box(Vector3(6.63, 0.75, -4.34), Vector3(1.25, 0.09, 1.77), material.blanket)
-	box(Vector3(6.64, 0.77, -5.57), Vector3(0.84, 0.12, 0.45), material.tan)
-	_table(Vector3(4.1, 0, -5.85), 0.88, 0.63, 0.64)
+	_amber_pendant(Vector3(4.95, 4.24, -2.55))
+	light(Vector3(7.85, 2.15, -5.6), Color("#ffb970"), 1.05, 4.2)
+	# Warm Athangudi/terracotta floor & dark teakwood accent wall behind cot.
+	box(Vector3(6.15, 0.018, -2.85), Vector3(6.05, 0.032, 7.2), material.athangudi)
+	box(Vector3(9.18, 2.15, -2.85), Vector3(0.05, 4.20, 7.2), material.teak)
+	box(Vector3(3.12, 2.15, -2.85), Vector3(0.05, 4.20, 7.2), material.lime_plaster)
+	box(Vector3(6.15, 2.15, -6.52), Vector3(6.05, 4.20, 0.05), material.lime_plaster)
+	KERALA.build_nilavilakku(self, self, Vector3(6.05, 0.03, -1.25), 0.95, false)
+	# Slatted wooden room divider separating hearth/kitchenette from sleeping alcove.
+	for sx in [6.05, 6.05]:
+		box(Vector3(sx, 1.35, -1.95), Vector3(0.12, 2.70, 0.12), material.hardwood, self, true)
+	box(Vector3(6.05, 1.35, -3.25), Vector3(0.12, 2.70, 0.12), material.hardwood, self, true)
+	for sy in [0.65, 1.25, 1.85, 2.45]:
+		box(Vector3(6.05, sy, -2.60), Vector3(0.07, 0.08, 1.32), material.cedar)
+	# East Sleeping Alcove: bed with headboard, nightstand, lamp, quilt, and footlocker.
+	box(Vector3(7.65, 0.68, -5.85), Vector3(1.42, 1.28, 0.12), material.hardwood, self, true)
+	for x in [7.02, 8.28]:
+		box(Vector3(x, 0.24, -4.65), Vector3(0.11, 0.46, 2.38), material.hardwood)
+	box(Vector3(7.65, 0.47, -4.65), Vector3(1.36, 0.20, 2.42), material.hardwood, self, true)
+	box(Vector3(7.65, 0.65, -4.65), Vector3(1.28, 0.18, 2.34), material.canvas)
+	box(Vector3(7.65, 0.75, -4.32), Vector3(1.30, 0.09, 1.72), material.rug_warm)
+	for px in [7.35, 7.95]:
+		box(Vector3(px, 0.78, -5.52), Vector3(0.46, 0.12, 0.36), material.ceramic)
+	box(Vector3(6.55, 0.28, -5.55), Vector3(0.56, 0.56, 0.52), material.hardwood, self, true)
+	cylinder(Vector3(6.55, 0.68, -5.55), 0.12, 0.22, material.amber, null, 0.07)
+	box(Vector3(7.65, 0.24, -3.12), Vector3(1.05, 0.42, 0.46), material.barnwood, self, true)
+	# West Hearth & Kitchenette Nook: wood stove, firewood stack, counter & dining table + chairs.
+	box(Vector3(4.85, 0.04, -5.34), Vector3(1.35, 0.05, 1.25), material.slate)
 	box(Vector3(4.85, 0.54, -5.34), Vector3(0.88, 0.81, 0.77), material.slate, self, true)
 	box(Vector3(4.85, 0.54, -4.945), Vector3(0.54, 0.40, 0.03), material.rust)
 	box(Vector3(4.85, 0.57, -4.923), Vector3(0.35, 0.24, 0.018), material.amber)
 	cylinder(Vector3(4.88, 2.56, -5.44), 0.12, 3.55, material.rust)
-	light(Vector3(4.85, 0.67, -4.65), Color("#ffa048"), 0.95, 3.25)
-	box(Vector3(5.57, 0.024, -2.7), Vector3(3.08, 0.04, 1.74), material.blanket)
-	for index in range(5):
-		box(Vector3(4.24 + index * 0.65, 0.047, -2.7), Vector3(0.035, 0.012, 1.64), material.tan)
+	cylinder(Vector3(4.78, 1.05, -5.32), 0.11, 0.16, material.brushed_steel)
+	light(Vector3(4.85, 0.67, -4.65), Color("#ffa048"), 1.05, 3.5)
+	for lx in [3.55, 3.85, 4.10]:
+		var log_piece := cylinder(Vector3(lx, 0.20, -5.65), 0.08, 0.58, material.trunk)
+		log_piece.rotation.x = PI * 0.5
+	# Kitchenette counter & compact dining nook on woven rug (clear walkway x=5.3..6.0 to stove & bunk).
+	_table(Vector3(3.75, 0, -6.10), 1.15, 0.56, 0.82)
+	box(Vector3(4.35, 0.036, -2.45), Vector3(2.05, 0.025, 1.95), material.rug_warm)
+	_table(Vector3(4.35, 0, -2.45), 1.02, 0.72, 0.76)
+	cylinder(Vector3(4.28, 0.88, -2.45), 0.05, 0.12, material.ceramic)
+	for cz in [-2.98, -1.92]:
+		box(Vector3(4.35, 0.44, cz), Vector3(0.42, 0.06, 0.42), material.leather, self, true)
+		box(Vector3(4.35, 0.74, cz + (-0.18 if cz < -2.45 else 0.18)), Vector3(0.40, 0.56, 0.06), material.hardwood)
+		for dx in [-0.16, 0.16]:
+			box(Vector3(4.35 + dx, 0.22, cz), Vector3(0.06, 0.44, 0.36), material.hardwood)
+	# Leather reading armchair in SE corner of quarters.
+	box(Vector3(8.15, 0.34, -1.25), Vector3(0.86, 0.42, 0.86), material.leather, self, true)
+	box(Vector3(8.15, 0.74, -0.88), Vector3(0.86, 0.56, 0.18), material.leather)
 
 func _radio() -> void:
-	_amber_pendant(Vector3(10.9, 4.24, -2.47))
-	_table(Vector3(10.9, 0, -5.32), 3.83, 1.02)
+	_amber_pendant(Vector3(11.3, 4.24, -2.65))
+	# Raised brushed-steel tech deck & acoustic dark-slate/olive wall panels.
+	box(Vector3(11.7, 0.05, -2.85), Vector3(4.6, 0.10, 7.2), material.rubber_mat, self, true)
+	box(Vector3(13.97, 2.15, -2.85), Vector3(0.05, 4.20, 7.2), material.olive_canvas)
+	box(Vector3(11.7, 2.15, -6.52), Vector3(4.6, 4.20, 0.05), material.slate)
+	# L-shaped corner comms desk (North bench + East wing).
+	_table(Vector3(11.2, 0.10, -5.32), 3.60, 0.98)
+	_table(Vector3(13.2, 0.10, -3.55), 0.88, 2.40)
 	for i in range(2):
-		var at := Vector3(10.1 + i * 1.4, 1.22, -5.54)
+		var at := Vector3(10.35 + i * 1.38, 1.32, -5.54)
 		box(at, Vector3(0.94, 0.57, 0.19), material.slate)
 		box(at + Vector3(0, 0, 0.101), Vector3(0.79, 0.42, 0.015), material.screen)
 		for row in range(3):
 			box(at + Vector3(-0.09 + (row % 2) * 0.1, -0.09 + row * 0.08, 0.115), Vector3(0.34, 0.015, 0.01), material.green)
-	box(Vector3(10.75, 0.98, -4.96), Vector3(0.62, 0.23, 0.26), material.steel)
+	box(Vector3(10.75, 1.08, -4.96), Vector3(0.62, 0.23, 0.26), material.brushed_steel)
 	for dx in [-0.2, -0.04, 0.2]:
-		var dial := cylinder(Vector3(10.75 + dx, 0.98, -4.815), 0.036, 0.035, material.slate)
+		var dial := cylinder(Vector3(10.75 + dx, 1.08, -4.815), 0.036, 0.035, material.slate)
 		dial.rotation.x = PI * 0.5
-	_shelf(Vector3(13.36, 0, -5.83), 0.83, 1.96)
+	# Desk chair & wall regional map pinboard + server/battery tower.
+	box(Vector3(11.1, 0.52, -4.10), Vector3(0.54, 0.08, 0.54), material.leather, self, true)
+	box(Vector3(11.1, 0.86, -3.85), Vector3(0.52, 0.58, 0.08), material.leather)
+	cylinder(Vector3(11.1, 0.30, -4.10), 0.05, 0.40, material.brushed_steel)
+	box(Vector3(13.88, 1.95, -3.45), Vector3(0.06, 1.15, 1.75), material.canvas)
+	box(Vector3(13.35, 1.05, -1.45), Vector3(0.78, 1.95, 0.72), material.slate, self, true)
+	box(Vector3(12.95, 1.35, -1.45), Vector3(0.03, 0.45, 0.48), material.screen)
+	_shelf(Vector3(10.05, 0.10, -1.45), 1.10, 1.86)
 
 func _utility() -> void:
 	var y := -1.65
@@ -554,54 +821,80 @@ func _utility() -> void:
 	wall_x(-14.1, 14.1, 16.07, y, UTILITY_WALL_H)
 	wall_z(8.94, 16.07, -14.1, y, UTILITY_WALL_H)
 	wall_z(8.94, 16.07, 14.1, y, UTILITY_WALL_H)
+
+	# Partition bays (open z=9.2..13.1 walkways so movement & PlayerStart remain spacious).
+	box(Vector3(-1.85, y + 1.45, 14.55), Vector3(0.18, 2.90, 2.90), material.concrete, self, true)
+	box(Vector3(6.85, y + 1.45, 14.55), Vector3(0.18, 2.90, 2.90), material.brushed_steel, self, true)
+
 	light(Vector3(4.2, y + 3.45, 12.7), Color("#ffcf9f"), 0.95, 6.4, false)
-	for x in [-11.7, -7.5, -3.4, 1.0, 5.3, 9.4, 12.6]:
-		_ceiling_light(Vector3(x, y + 4.12, 11.5), Color("#ffc279"), 7.4)
+	for x in [-11.5, -5.8, 0.0, 5.2, 10.8]:
+		_ceiling_light(Vector3(x, y + 4.12, 11.5), Color("#ffc279"), 7.8)
 	_wall_lantern(Vector3(4.4, y + 2.50, 15.963), PI * 0.5)
 	_sign("WATER CISTERN", Vector3(-8.7, y + 3.45, 15.90), PI, 40)
 	_sign("WORKSHOP  /  BATTERY BANK", Vector3(6.3, y + 3.45, 15.90), PI, 40)
+
+	# West Bay: Water Cisterns + Tiled Washroom Corner.
 	for x in [-11.3, -8.7]:
 		cylinder(Vector3(x, y + 1.18, 14.30), 0.98, 2.30, material.blue)
 		round_piece(Vector3(x, y + 2.28, 14.3), Vector3(1.93, 0.34, 1.93), material.blue)
 		for lift in [0.32, 0.95, 1.62]:
-			cylinder(Vector3(x, y + lift, 14.3), 1.003, 0.066, material.steel)
+			cylinder(Vector3(x, y + lift, 14.3), 1.003, 0.066, material.brushed_steel)
 		cylinder(Vector3(x + 0.39, y + 1.45, 13.25), 0.075, 1.73, material.rust)
 		box(Vector3(x, y + 1.15, 14.3), Vector3(1.8, 2.3, 1.62), material.blue, self, true).hide()
-	var main_pipe := cylinder(Vector3(-7.3, y + 3.72, 15.64), 0.084, 12.7, material.steel)
+	var main_pipe := cylinder(Vector3(-7.3, y + 3.72, 15.64), 0.084, 12.7, material.brushed_steel)
 	main_pipe.rotation.z = PI * 0.5
 	_table(Vector3(-8.6, y, 11.0), 1.15, 0.52, 0.72)
-	_table(Vector3(-3.25, y, 12.96), 1.12, 0.72, 0.76)
-	box(Vector3(-3.25, y + 0.86, 12.96), Vector3(0.81, 0.14, 0.51), material.blue)
+	box(Vector3(-8.6, y + 0.92, 11.0), Vector3(0.45, 0.28, 0.32), material.brushed_steel)
+	# Tiled wet-zone floor + ceramic wash basin, mirror & privacy curtain.
+	box(Vector3(-3.8, y + 0.015, 13.5), Vector3(3.6, 0.03, 4.2), material.tile)
+	_table(Vector3(-3.25, y, 13.10), 1.12, 0.68, 0.76)
+	box(Vector3(-3.25, y + 0.86, 13.10), Vector3(0.82, 0.14, 0.50), material.ceramic)
+	cylinder(Vector3(-3.25, y + 0.98, 13.28), 0.025, 0.22, material.brushed_steel)
+	box(Vector3(-3.25, y + 1.55, 13.42), Vector3(0.75, 0.85, 0.04), material.glass)
+	box(Vector3(-5.35, y + 1.25, 14.25), Vector3(0.06, 2.20, 2.10), material.canvas)
+
+	# Center Bay: Armory Locker + Workshop Workbench + Pegboard + Practice Target.
 	_table(Vector3(4.8, y, 14.42), 3.72, 0.99)
-	box(Vector3(4.8, y + 1.58, 14.9), Vector3(3.72, 1.24, 0.15), material.wood)
+	box(Vector3(4.8, y + 1.58, 14.9), Vector3(3.72, 1.24, 0.15), material.hardwood)
 	for index in range(13):
-		var object := box(Vector3(3.19 + index * 0.27, y + 1.5 + (index % 3) * 0.12, 14.79), Vector3(0.062, 0.23 + (index % 4) * 0.07, 0.11), material.steel)
+		var object := box(Vector3(3.19 + index * 0.27, y + 1.5 + (index % 3) * 0.12, 14.79), Vector3(0.062, 0.23 + (index % 4) * 0.07, 0.11), material.brushed_steel)
 		object.rotation.z = (index % 4 - 2) * 0.13
-	box(Vector3(4.5, y + 0.51, 11.50), Vector3(1.26, 1.02, 0.57), material.rust, self, true)
+	box(Vector3(4.5, y + 0.51, 11.50), Vector3(1.26, 1.02, 0.57), material.brushed_steel, self, true)
 	for offset in [-0.27, 0.02, 0.30]:
 		box(Vector3(4.5, y + 0.53 + offset, 11.204), Vector3(0.78, 0.045, 0.04), material.steel)
+	for i in range(5):
+		var at := Vector3(3.34 + i * 0.63, y + 0.91, 14.44 + (i % 2) * 0.19)
+		box(at, Vector3(0.39, 0.18, 0.23), material.rust if i % 2 == 0 else material.tan)
+		box(at + Vector3(0, 0.10, 0), Vector3(0.42, 0.027, 0.25), material.brushed_steel)
+	box(Vector3(4.50, y + 1.035, 11.49), Vector3(1.09, 0.045, 0.47), material.hardwood)
+	_sign("SUPPLIES", Vector3(4.5, y + 0.80, 11.194), PI, 26)
+	_practice_target(y)
+
+	# East Bay: Solar Inverter Wall, Battery Bank, Torch Dock & Rubber-Matted Gym.
 	_table(Vector3(8.85, y, 12.40), 1.36, 0.63, 0.76)
-	box(Vector3(8.85, y + 0.90, 12.4), Vector3(0.45, 0.22, 0.45), material.steel)
+	box(Vector3(8.85, y + 0.90, 12.4), Vector3(0.45, 0.22, 0.45), material.brushed_steel)
 	box(Vector3(8.85, y + 1.02, 12.4), Vector3(0.13, 0.02, 0.18), material.screen)
 	for i in range(6):
 		var at := Vector3(7.72 + (i % 3) * 0.63, y + 0.42 + (i / 3) * 0.55, 15.15)
 		box(at, Vector3(0.51, 0.43, 0.59), material.slate)
 		for dx in [-0.16, 0.16]:
 			cylinder(at + Vector3(dx, 0.24, 0.11), 0.061, 0.047, material.rust)
-	for i in range(5):
-		var at := Vector3(3.34 + i * 0.63, y + 0.91, 14.44 + (i % 2) * 0.19)
-		box(at, Vector3(0.39, 0.18, 0.23), material.rust if i % 2 == 0 else material.tan)
-		box(at + Vector3(0, 0.10, 0), Vector3(0.42, 0.027, 0.25), material.steel)
-	for x in [2.94, 6.66, 9.64]:
+	box(Vector3(8.4, y + 1.75, 15.92), Vector3(1.85, 1.15, 0.22), material.brushed_steel)
+	box(Vector3(8.4, y + 1.85, 15.79), Vector3(0.35, 0.24, 0.03), material.screen)
+	for x in [7.7, 9.64]:
 		var duct := cylinder(Vector3(x, y + 3.80, 14.71), 0.048, 2.5, material.rust)
 		duct.rotation.x = PI * 0.5
-	box(Vector3(4.50, y + 1.035, 11.49), Vector3(1.09, 0.045, 0.47), material.wood)
-	_sign("SUPPLIES", Vector3(4.5, y + 0.80, 11.194), PI, 26)
 	_shelf(Vector3(12.43, y, 15.63), 2.14, 1.91)
+	# Rubber gym mat + barbell rack & plyo box.
+	box(Vector3(12.35, y + 0.015, 12.35), Vector3(3.0, 0.03, 3.6), material.rubber_mat)
 	for x in [12.25, 12.80]:
-		var weight := cylinder(Vector3(x, y + 0.16, 12.10), 0.14, 0.43, material.steel)
+		var weight := cylinder(Vector3(x, y + 0.16, 12.10), 0.14, 0.43, material.brushed_steel)
 		weight.rotation.z = PI * 0.5
-	_practice_target(y)
+	var bar := cylinder(Vector3(12.52, y + 1.15, 13.55), 0.025, 1.75, material.brushed_steel)
+	bar.rotation.z = PI * 0.5
+	for sx in [11.75, 13.28]:
+		box(Vector3(sx, y + 0.62, 13.55), Vector3(0.10, 1.24, 0.35), material.slate)
+	box(Vector3(11.35, y + 0.25, 11.45), Vector3(0.62, 0.50, 0.56), material.cedar, self, true)
 
 func _practice_target(floor_y: float) -> void:
 	var at := Vector3(5.35, floor_y + 1.30, 13.56)
@@ -633,6 +926,10 @@ func _surface() -> void:
 		ground.name = "ForestSoil"
 		add_child(ground)
 		ground.generate(zone, ground_material)
+	var pad_cutouts: Array[Rect2] = [
+		Rect2(-112.4, -52.4, 28.8, 28.8),
+		Rect2(81.6, -52.4, 28.8, 28.8),
+	]
 	for mid_zone in [
 		Rect2(-180.0, -240.0, 360.0, 156.7),
 		Rect2(-180.0, -83.3, 120.5, 93.1),
@@ -644,7 +941,17 @@ func _surface() -> void:
 		var mid_ground := SOIL_TERRAIN.new()
 		mid_ground.name = "ForestSoil"
 		add_child(mid_ground)
-		mid_ground.generate(mid_zone, ground_material, true, 1.6)
+		mid_ground.generate(mid_zone, ground_material, true, 1.6, pad_cutouts)
+	for pad_spec in [
+		{"rect": Rect2(-114.0, -54.0, 32.0, 32.0), "hole": [Rect2(-104.8, -47.0, 2.6, 5.2)]},
+		{"rect": Rect2(80.0, -54.0, 32.0, 32.0), "hole": [Rect2(100.2, -34.2, 2.6, 5.2)]},
+	]:
+		var pad := SOIL_TERRAIN.new()
+		pad.name = "OutpostSoil"
+		add_child(pad)
+		var holes: Array[Rect2] = []
+		holes.assign(pad_spec.hole)
+		pad.generate(pad_spec.rect, ground_material, true, 0.55, holes)
 	for wide_zone in [
 		Rect2(-400.0, -580.0, 800.0, 340.0),
 		Rect2(-400.0, -240.0, 220.0, 280.0),
@@ -666,42 +973,74 @@ func _surface() -> void:
 		outer.name = "OuterForestSoil"
 		add_child(outer)
 		outer.generate(skirt, ground_material, false, 8.0)
-	box(Vector3(0, 4.62, 0.22), Vector3(27.7, 0.24, 10.2), material.sand, self, true)
-	box(Vector3(0, 2.86, 12.55), Vector3(27.7, 0.22, 6.9), material.sand, self, true)
-	box(Vector3(0, 6.08, -12.47), Vector3(2.84, 0.22, 0.67), material.wood, self, true)
-	_lamp(Vector3(0, 5.74, -12.86), Color("#ffac67"), 6.2, PI * 0.5)
+	box(Vector3(0, 4.62, 0.22), Vector3(27.7, 0.24, 10.2), material.red_oxide, self, true)
+	box(Vector3(0, 2.86, 12.55), Vector3(27.7, 0.22, 6.9), material.red_oxide, self, true)
+	# South garden terrace low laterite parapet walls
+	box(Vector3(0, 3.18, 15.95), Vector3(27.7, 0.44, 0.22), material.laterite, self, true)
+	for sx in [-13.75, 13.75]:
+		box(Vector3(sx, 3.18, 12.55), Vector3(0.22, 0.44, 6.8), material.laterite, self, true)
+	box(Vector3(0, 5.42, -12.47), Vector3(3.10, 0.24, 0.72), material.teak, self, true)
+	_lamp(Vector3(0, 5.20, -12.88), Color("#ffac67"), 6.8, PI * 0.5)
 	_sign("SHELTER 07", Vector3(0, 6.07, -12.84), PI, 37)
+	# Carved teakwood Kerala entrance doorway at top of front Poomukham stairs.
+	box(Vector3(0.0, 5.18, -12.68), Vector3(2.68, 0.58, 0.26), material.lime_plaster, self, true)
+	for sx in [-1.22, 1.22]:
+		box(Vector3(sx, 3.74, -12.68), Vector3(0.20, 2.36, 0.32), material.teak)
+	add_door({
+		"id": &"door_shelter07_front",
+		"label": "Tharavadu Front Door",
+		"position": Vector3(0.0, 2.56, -12.68),
+		"width": 2.28,
+		"height": 2.36,
+		"double_leaf": true,
+		"style": "kerala_teak",
+		"swing_into_neg_z": true,
+	})
+	_build_kerala_house_exterior()
 	_build_forest()
 	_place_wreck(OVERGROWN_WRECK, Vector2(-11.9, -16.6), -0.68, Vector3(2.35, 1.40, 4.43))
 	_place_wreck(RUST_WRECK, Vector2(14.1, -14.75), 1.05, Vector3(1.62, 1.29, 4.24))
+	# Kerala Well House / Pump Shed (whitewashed plaster + laterite plinth + Mangalore tile roof)
 	for x in [-13.25, -7.95]:
-		box(Vector3(x, 4.40, -23.0), Vector3(0.18, 3.90, 4.4), material.wood, self, true)
-	box(Vector3(-10.6, 4.40, -25.20), Vector3(5.4, 3.90, 0.2), material.wood, self, true)
+		box(Vector3(x, 3.05, -23.0), Vector3(0.20, 1.20, 4.4), material.laterite, self, true)
+		box(Vector3(x, 4.95, -23.0), Vector3(0.18, 2.68, 4.4), material.lime_plaster, self, true)
+	box(Vector3(-10.6, 3.05, -25.20), Vector3(5.4, 1.20, 0.22), material.laterite, self, true)
+	box(Vector3(-10.6, 4.95, -25.20), Vector3(5.4, 2.68, 0.20), material.lime_plaster, self, true)
 	for x in [-12.37, -8.83]:
-		box(Vector3(x, 4.40, -20.87), Vector3(1.86, 3.90, 0.22), material.wood, self, true)
-	box(Vector3(-10.6, 5.90, -20.87), Vector3(1.70, 0.90, 0.22), material.wood, self, true)
-	for side in [-1, 1]:
-		var roof := box(Vector3(-10.6 + side * 1.47, 6.88, -22.98), Vector3(3.29, 0.16, 4.94), material.rust, self, true)
-		roof.rotation.z = -side * 0.36
-	for gz in [-25.20, -20.87]:
-		var gable := MeshInstance3D.new()
-		var gable_prism := PrismMesh.new()
-		gable_prism.size = Vector3(5.30, 1.05, 0.20)
-		gable.mesh = gable_prism
-		gable.material_override = material.wood
-		gable.position = Vector3(-10.6, 6.875, gz)
-		add_child(gable)
+		box(Vector3(x, 3.05, -20.87), Vector3(1.86, 1.20, 0.24), material.laterite, self, true)
+		box(Vector3(x, 4.95, -20.87), Vector3(1.86, 2.68, 0.22), material.lime_plaster, self, true)
+	box(Vector3(-10.6, 5.90, -20.87), Vector3(1.70, 0.90, 0.22), material.lime_plaster, self, true)
+	KERALA.build_mangalore_gable_roof(self, self, Vector3(-10.6, 6.28, -23.03), 5.30, 4.35, 1.38, 0.65, true, true, true)
 	_lamp(Vector3(-10.6, 5.65, -20.66), Color("#ffc383"), 6.2, -PI * 0.5)
 	_sign("PUMP SHED", Vector3(-10.60, 5.82, -20.59), 0, 30)
+	var shed_y := surface_height(-10.6, -20.87)
+	var shed_door_h := 2.38
+	for jx in [-11.40, -9.80]:
+		box(Vector3(jx, shed_y + shed_door_h * 0.5, -20.87), Vector3(0.08, shed_door_h, 0.24), material.teak)
+	var shed_top_gap := 5.45 - (shed_y + shed_door_h)
+	if shed_top_gap > 0.04:
+		box(Vector3(-10.6, shed_y + shed_door_h + shed_top_gap * 0.5, -20.87), Vector3(1.68, shed_top_gap, 0.22), material.lime_plaster, self, true)
+	add_door({
+		"id": &"door_pump_shed",
+		"label": "Well House door",
+		"position": Vector3(-10.6, shed_y, -20.87),
+		"width": 1.52,
+		"height": shed_door_h,
+		"style": "kerala_teak",
+		"swing_into_neg_z": true,
+	})
+	KERALA.build_laterite_well(self, self, Vector3(-14.8, surface_height(-14.8, -22.6), -22.6))
 	for x in [6.35, 9.75, 13.15]:
 		_solar_panel(Vector3(x, 3.15, -22.0))
 	light(Vector3(10.2, 3.8, -21.3), Color("#9bbcff"), 0.68, 5)
 	_sign("SOLAR ARRAY", Vector3(9.72, 4.20, -21.22), 0, 32)
 	_build_watchtower()
 	_build_perimeter()
+	_build_neighbor_outposts()
 	_build_roadblocks()
 	_build_electric_network()
 	_build_random_objects()
+	_build_village_landmarks()
 	_build_wildlife()
 
 func beyond_perimeter(at: Vector3) -> bool:
@@ -735,6 +1074,83 @@ func _gate_obstructed() -> bool:
 	query.collision_mask = Layers.PLAYER | Layers.ENEMY | Layers.VEHICLE
 	return not get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty()
 
+func _build_kerala_house_exterior() -> void:
+	var house := Node3D.new()
+	house.name = "KeralaTharavaduHouse"
+	add_child(house)
+
+	# 1) Exterior Laterite Plinth (y=2.0..3.15), Teak Molding Band, and Whitewashed Lime-Plaster Upper Wall (y=3.20..4.70)
+	for sx in [-14.18, 14.18]:
+		box(Vector3(sx, 2.58, -0.82), Vector3(0.12, 1.15, 11.95), material.laterite, house)
+		box(Vector3(sx, 3.18, -0.82), Vector3(0.18, 0.10, 12.05), material.teak, house)
+		box(Vector3(sx, 3.95, -0.82), Vector3(0.12, 1.46, 11.95), material.lime_plaster, house)
+		var yaw := -PI * 0.5 if sx < 0.0 else PI * 0.5
+		for wz in [-4.2, -0.8, 2.6]:
+			KERALA.build_kerala_window(self, house, Vector3(sx + (-0.06 if sx < 0.0 else 0.06), 3.94, wz), yaw, 1.42, 1.12)
+
+	for sz in [-6.74, 5.10]:
+		var yaw := PI if sz < 0.0 else 0.0
+		var z_off := -0.06 if sz < 0.0 else 0.06
+		for x_span in [[-14.15, -1.35], [1.35, 14.15]]:
+			var w: float = x_span[1] - x_span[0]
+			var cx: float = (x_span[0] + x_span[1]) * 0.5
+			box(Vector3(cx, 2.58, sz), Vector3(w, 1.15, 0.12), material.laterite, house)
+			box(Vector3(cx, 3.18, sz), Vector3(w + 0.06, 0.10, 0.18), material.teak, house)
+			box(Vector3(cx, 3.95, sz), Vector3(w, 1.46, 0.12), material.lime_plaster, house)
+		for wx in [-10.8, -5.6, 5.6, 10.8]:
+			KERALA.build_kerala_window(self, house, Vector3(wx, 3.94, sz + z_off), yaw, 1.42, 1.12)
+
+	# 2) Front Verandah (Sit-out / Charupadi) wings flanking the Poomukham portico (z = -9.15 .. -6.74)
+	for wing_x in [[-13.9, -2.35], [2.35, 13.9]]:
+		var ww: float = wing_x[1] - wing_x[0]
+		var wcx: float = (wing_x[0] + wing_x[1]) * 0.5
+		box(Vector3(wcx, 2.58, -7.95), Vector3(ww, 0.44, 2.40), material.laterite, house, true)
+		box(Vector3(wcx, 2.83, -7.95), Vector3(ww, 0.08, 2.40), material.red_oxide, house, true)
+		# Sloped Mangalore terracotta verandah lean-to roof + exposed teak rafters
+		var v_roof := box(Vector3(wcx, 5.04, -8.10), Vector3(ww + 0.70, 0.12, 3.05), material.terracotta, house)
+		v_roof.rotation.x = 0.22
+		box(Vector3(wcx, 4.72, -9.58), Vector3(ww + 0.74, 0.14, 0.08), material.teak, house)
+		for rx_i in range(7):
+			var rx := lerpf(wing_x[0] + 0.25, wing_x[1] - 0.25, float(rx_i) / 6.0)
+			var rf := box(Vector3(rx, 4.96, -8.10), Vector3(0.08, 0.08, 3.00), material.teak, house)
+			rf.rotation.x = 0.22
+
+	# Front verandah steps & carved teak Thoonu pillars
+	for sx_step in [-8.0, 8.0]:
+		box(Vector3(sx_step, 2.66, -9.28), Vector3(2.2, 0.24, 0.34), material.laterite, house, true)
+		box(Vector3(sx_step, 2.54, -9.56), Vector3(2.2, 0.14, 0.32), material.laterite, house, true)
+
+	for px in [-13.4, -10.0, -6.2, -2.6, 2.6, 6.2, 10.0, 13.4]:
+		KERALA.build_kerala_pillar(self, house, Vector3(px, 2.87, -8.92), 1.88, 0.12, true)
+
+	# Traditional slanted teak Charupadi verandah benches between outer pillars
+	for bench_span in [[-13.1, -10.3], [-5.9, -2.9], [2.9, 5.9], [10.3, 13.1]]:
+		var bw: float = bench_span[1] - bench_span[0]
+		var bcx: float = (bench_span[0] + bench_span[1]) * 0.5
+		box(Vector3(bcx, 3.24, -8.68), Vector3(bw, 0.08, 0.54), material.teak, house, true)
+		var back := box(Vector3(bcx, 3.55, -8.92), Vector3(bw, 0.56, 0.07), material.teak, house)
+		back.rotation.x = -0.18
+	for ux in [-4.4, 4.4]:
+		KERALA.build_uruli(self, house, Vector3(ux, 2.87, -7.85), 0.36)
+		_spawn_lantern_mesh(Vector3(ux * 1.4, 4.35, -6.82), PI * 0.5, 0.36, 75.0, house)
+		light(Vector3(ux * 1.4, 4.18, -7.15), Color("#ffb260"), 1.05, 5.2)
+
+	# 3) Grand Front Poomukham Entrance Portico (x = -2.35..2.35, z = -13.3..-6.7)
+	for sx in [-2.15, 2.15]:
+		box(Vector3(sx, 2.75, -9.85), Vector3(0.46, 0.60, 6.20), material.laterite, house, true)
+		for pz in [-12.75, -9.95]:
+			KERALA.build_kerala_pillar(self, house, Vector3(sx, 3.05, pz), 2.38, 0.14, true)
+	KERALA.build_mangalore_gable_roof(self, house, Vector3(0.0, 5.42, -9.95), 4.65, 6.75, 1.78, 0.58, true, true, false)
+
+	# Twin standing brass Nilavilakku oil lamps flanking the front Poomukham steps
+	for lx in [-1.95, 1.95]:
+		var ly := surface_height(lx, -13.45)
+		box(Vector3(lx, ly + 0.16, -13.45), Vector3(0.56, 0.32, 0.56), material.laterite, house, true)
+		KERALA.build_nilavilakku(self, house, Vector3(lx, ly + 0.32, -13.45), 1.15, true)
+
+	# 4) Main Two-Tiered Tharavadu Mangalore-Tile Hip Roof + Central Mukhappu Dormer
+	KERALA.build_mangalore_hip_roof(self, house, Vector3(0.0, 4.70, -0.82), 28.6, 12.1, 3.85, 1.25, true)
+
 func _build_perimeter() -> void:
 	var half := GATE_WIDTH * 0.5
 	for side in [-1, 1]:
@@ -757,7 +1173,7 @@ func _build_perimeter() -> void:
 	var collider := CollisionShape3D.new()
 	collider.shape = gate_shape
 	gate.add_child(collider)
-	# Open steel grid gate so the player can see and shoot through hollow gaps while bars stop shots.
+	# Open wrought-iron grid gate so the player can see and shoot through hollow gaps while bars stop shots.
 	gate_bars = StaticBody3D.new()
 	gate_bars.name = "GateBarsBulletCollider"
 	gate_bars.position = gate.position
@@ -766,10 +1182,10 @@ func _build_perimeter() -> void:
 	gate_bars.add_to_group("steel_surface")
 	add_child(gate_bars)
 	for y in [-GATE_HEIGHT * 0.5 + 0.06, GATE_HEIGHT * 0.5 - 0.06]:
-		box(Vector3(0, y, 0), Vector3(GATE_WIDTH + 0.08, 0.11, 0.12), material.rust, gate)
+		box(Vector3(0, y, 0), Vector3(GATE_WIDTH + 0.08, 0.11, 0.12), material.teak, gate)
 		_add_bar_box(gate_bars, Vector3(0, y, 0), Vector3(GATE_WIDTH + 0.08, 0.11, 0.12))
 	for x in [-half - 0.02, half + 0.02]:
-		box(Vector3(x, 0, 0), Vector3(0.11, GATE_HEIGHT, 0.12), material.rust, gate)
+		box(Vector3(x, 0, 0), Vector3(0.11, GATE_HEIGHT, 0.12), material.teak, gate)
 		_add_bar_box(gate_bars, Vector3(x, 0, 0), Vector3(0.11, GATE_HEIGHT, 0.12))
 	var gate_grid := MeshInstance3D.new()
 	gate_grid.mesh = _grid_mesh(GATE_WIDTH - 0.10, GATE_HEIGHT - 0.14, 0.24, 0.022)
@@ -781,10 +1197,22 @@ func _build_perimeter() -> void:
 	var gate_grid_col := CollisionShape3D.new()
 	gate_grid_col.shape = gate_trimesh
 	gate_bars.add_child(gate_grid_col)
-	for x in [-half - 0.12, half + 0.12]:
-		var y := surface_height(x, FENCE_LINE)
-		light(Vector3(x, y + 2.02, FENCE_LINE + 0.35), Color("#ffb860"), 1.15, 5.1)
-		_spawn_lantern_mesh(Vector3(x, y + 2.16, FENCE_LINE + 0.12), -PI * 0.5, 0.38, 75.0)
+
+	# Traditional Kerala Padippura Gatehouse Arch spanning high over the main gate (clear for vehicles!)
+	var padippura := Node3D.new()
+	padippura.name = "KeralaPadippura"
+	add_child(padippura)
+	var arch_eave_y := base + 3.55
+	for side_x in [-half - 0.38, half + 0.38]:
+		var py := surface_height(side_x, FENCE_LINE)
+		var ph := arch_eave_y - py + 0.12
+		box(Vector3(side_x, py + 0.55, FENCE_LINE), Vector3(0.62, 1.10, 0.62), material.laterite, padippura, true)
+		box(Vector3(side_x, py + 1.10 + (ph - 1.10) * 0.5, FENCE_LINE), Vector3(0.54, ph - 1.10, 0.54), material.lime_plaster, padippura, true)
+		box(Vector3(side_x, arch_eave_y - 0.05, FENCE_LINE), Vector3(0.66, 0.14, 0.66), material.teak, padippura)
+		light(Vector3(side_x, py + 2.02, FENCE_LINE + 0.42), Color("#ffb860"), 1.25, 5.5)
+		_spawn_lantern_mesh(Vector3(side_x, py + 2.16, FENCE_LINE + 0.26), -PI * 0.5, 0.38, 75.0, padippura)
+	box(Vector3(0.0, arch_eave_y - 0.12, FENCE_LINE), Vector3(GATE_WIDTH + 1.35, 0.24, 0.46), material.teak, padippura)
+	KERALA.build_mangalore_gable_roof(self, padippura, Vector3(0.0, arch_eave_y, FENCE_LINE), GATE_WIDTH + 1.6, 2.35, 1.35, 0.50, false, true, false)
 
 func _fence_run(start: Vector2, finish: Vector2) -> void:
 	var count := int(ceil(start.distance_to(finish) / 2.65))
@@ -807,39 +1235,49 @@ func _fence_run(start: Vector2, finish: Vector2) -> void:
 		blocker.basis = frame
 		var blocker_shape := CollisionShape3D.new()
 		var bounds := BoxShape3D.new()
-		bounds.size = Vector3(length + 0.04, 2.26, 0.14)
+		bounds.size = Vector3(length + 0.04, 2.26, 0.20)
 		blocker_shape.shape = bounds
 		blocker.add_child(blocker_shape)
 		add_child(blocker)
-		# Open steel-grid mesh panel with top, mid, and bottom rails.
-		var grid := MeshInstance3D.new()
-		grid.mesh = _grid_mesh(length - 0.08, 2.12, 0.24, 0.020)
-		grid.material_override = material.steel
-		grid.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		grid.position = mid + Vector3.UP * 1.12
-		grid.basis = frame
-		add_child(grid)
+		# Kerala Mathil: red laterite dwarf wall (0..0.86m) + lime coping + open grille bars above (0.86..2.22m)
+		var dwarf := box(mid + frame.y * 0.43, Vector3(length + 0.04, 0.86, 0.22), material.laterite)
+		dwarf.basis = frame
+		var coping := box(mid + frame.y * 0.88, Vector3(length + 0.06, 0.08, 0.28), material.lime_plaster)
+		coping.basis = frame
 		var fence_bars := StaticBody3D.new()
 		fence_bars.collision_layer = Layers.BARS
 		fence_bars.collision_mask = 0
-		fence_bars.position = grid.position
+		fence_bars.position = mid + Vector3.UP * 1.54
 		fence_bars.basis = frame
 		fence_bars.add_to_group("steel_surface")
 		add_child(fence_bars)
+		_add_bar_box(fence_bars, Vector3(0.0, -1.11, 0.0), Vector3(length + 0.04, 0.86, 0.22))
+		var grid := MeshInstance3D.new()
+		grid.mesh = _grid_mesh(length - 0.14, 1.24, 0.24, 0.020)
+		grid.material_override = material.steel
+		grid.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		grid.position = mid + Vector3.UP * 1.54
+		grid.basis = frame
+		add_child(grid)
 		var fence_trimesh := grid.mesh.create_trimesh_shape()
 		fence_trimesh.backface_collision = true
 		var fence_grid_col := CollisionShape3D.new()
 		fence_grid_col.shape = fence_trimesh
 		fence_bars.add_child(fence_grid_col)
-		for y in [0.10, 1.12, 2.16]:
-			var rail := box(mid + frame.y * y, Vector3(length + 0.02, 0.075, 0.08), material.rust)
+		for y in [1.54, 2.18]:
+			var rail := box(mid + frame.y * y, Vector3(length + 0.02, 0.075, 0.08), material.teak)
 			rail.basis = frame
-			_add_bar_box(fence_bars, Vector3(0.0, y - 1.12, 0.0), Vector3(length + 0.02, 0.075, 0.08))
-		box(from + Vector3.UP * 1.14, Vector3(0.16, 2.38, 0.16), material.rust)
-		_add_bar_box(fence_bars, Vector3(-length * 0.5, 0.02, 0.0), Vector3(0.16, 2.38, 0.16))
+			_add_bar_box(fence_bars, Vector3(0.0, y - 1.54, 0.0), Vector3(length + 0.02, 0.075, 0.08))
+		# Compound pillar with terracotta pyramid cap
+		box(from + Vector3.UP * 0.56, Vector3(0.32, 1.12, 0.32), material.laterite)
+		box(from + Vector3.UP * 1.72, Vector3(0.28, 1.22, 0.28), material.lime_plaster)
+		box(from + Vector3.UP * 2.38, Vector3(0.36, 0.12, 0.36), material.terracotta)
+		_add_bar_box(fence_bars, Vector3(-length * 0.5, -0.38, 0.0), Vector3(0.30, 2.36, 0.30))
 		if index + 1 == count:
-			box(to + Vector3.UP * 1.14, Vector3(0.16, 2.38, 0.16), material.rust)
-			_add_bar_box(fence_bars, Vector3(length * 0.5, 0.02, 0.0), Vector3(0.16, 2.38, 0.16))
+			box(to + Vector3.UP * 0.56, Vector3(0.32, 1.12, 0.32), material.laterite)
+			box(to + Vector3.UP * 1.72, Vector3(0.28, 1.22, 0.28), material.lime_plaster)
+			box(to + Vector3.UP * 2.38, Vector3(0.36, 0.12, 0.36), material.terracotta)
+			_add_bar_box(fence_bars, Vector3(length * 0.5, -0.38, 0.0), Vector3(0.30, 2.36, 0.30))
 
 func _add_bar_box(parent_body: CollisionObject3D, at: Vector3, sz: Vector3) -> void:
 	var col := CollisionShape3D.new()
@@ -936,6 +1374,12 @@ func _build_forest() -> void:
 		grid[ck].append(Vector3(at.x, at.y, 4.4))
 		accepted.append(Vector3(at.x, at.y, 4.4))
 
+	const VILLAGE_LANDMARK_CLEARINGS := [
+		Vector2(28.0, -34.0), Vector2(-38.0, -48.0), Vector2(142.0, -96.0),
+		Vector2(6.8, -35.2), Vector2(-15.2, -55.0), Vector2(-62.0, -56.0),
+		Vector2(-13.8, -60.5), Vector2(-23.5, -327.0), Vector2(-222.0, -72.0),
+		Vector2(226.5, -84.0),
+	]
 	for sample in range(16000):
 		var at := Vector2(random.randf_range(-475.0, 475.0), random.randf_range(-655.0, 165.0))
 		if absf(at.x) < 16.5 and at.y > -8.0 and at.y < 14.0:
@@ -944,7 +1388,16 @@ func _build_forest() -> void:
 			continue
 		if absf(at.x) < FENCE_HALF_WIDTH + 1.1 and at.y > FENCE_LINE - 1.2 and at.y < 10.0:
 			continue
+		if _inside_neighbor_outpost(at, 3.0):
+			continue
 		if SOIL_TERRAIN.road_distance(at) < 6.1:
+			continue
+		var near_landmark := false
+		for lm: Vector2 in VILLAGE_LANDMARK_CLEARINGS:
+			if at.distance_squared_to(lm) < 36.0:
+				near_landmark = true
+				break
+		if near_landmark:
 			continue
 		if at.distance_to(DISTANT_FIRE) < 5.2:
 			continue
@@ -975,10 +1428,21 @@ func _build_forest() -> void:
 			grid[ck].append(entry)
 			accepted.append(entry)
 
-	# Build real 3D mesh prototypes (Poly Haven conifers + broadleaf accents + distant 3D conifer LOD).
-	var conifer_protos := _collect_real_tree_protos([REAL_PINE_GLTF, REAL_FIR_GLTF], 0)
+	# Build Kerala tropical 3D mesh prototypes (real Meshy Coconut palms + real Jungle broadleaf + distant tropical canopy LOD).
+	var conifer_protos := _collect_real_tree_protos([REAL_PALM_GLB_1, REAL_PALM_GLB_2, REAL_PALM_GLB_3])
+	if conifer_protos.is_empty():
+		conifer_protos = [
+			KERALA.make_coconut_palm_mesh(0),
+			KERALA.make_coconut_palm_mesh(1),
+			KERALA.make_coconut_palm_mesh(2),
+		]
 	var variety_protos := _collect_variety_tree_protos()
-	var distant_pine := _make_distant_3d_conifer_proto()
+	if variety_protos.is_empty():
+		for tb_i in range(3):
+			var tb := KERALA.make_tropical_broadleaf_mesh(tb_i)
+			tb["mat"] = null
+			variety_protos.append(tb)
+	var distant_pine := KERALA.make_distant_tropical_mesh()
 	var trunk_body := StaticBody3D.new()
 	trunk_body.name = "ForestTrunks"
 	trunk_body.add_to_group("forest_trunk")
@@ -1007,7 +1471,7 @@ func _build_forest() -> void:
 		var gy := surface_height(point.x, point.y) - 0.02
 		var ckey := Vector2i(floori(point.x / CHUNK_SIZE), floori(point.y / CHUNK_SIZE))
 		var fkey := Vector2i(floori(point.x / FAR_CHUNK_SIZE), floori(point.y / FAR_CHUNK_SIZE))
-		var use_variety := outside_yard and not variety_protos.is_empty() and random.randf() < 0.26
+		var use_variety := outside_yard and not variety_protos.is_empty() and random.randf() < 0.40
 		if use_variety:
 			var vi := random.randi_range(0, variety_protos.size() - 1)
 			var proto: Dictionary = variety_protos[vi]
@@ -1106,21 +1570,69 @@ func _build_forest() -> void:
 			continue
 		if at.x > 6.5 and at.x < 16.2 and at.z > -27.8 and at.z < -22.5:
 			continue
+		if _inside_neighbor_outpost(Vector2(at.x, at.z), 2.0):
+			continue
 		if SOIL_TERRAIN.road_distance(Vector2(at.x, at.z)) < 4.5:
 			continue
 		at.y = surface_height(at.x, at.z) + 0.018
-		var rock := round_piece(at, Vector3(random.randf_range(0.18, 0.95), random.randf_range(0.12, 0.42), random.randf_range(0.24, 1.05)), material.slate)
+		var rock := round_piece(at, Vector3(random.randf_range(0.18, 0.95), random.randf_range(0.12, 0.42), random.randf_range(0.24, 1.05)), material.granite if index % 2 == 0 else material.laterite)
 		rock.rotation.y = random.randf() * TAU
 		rock.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		rock.visibility_range_end = 65.0
 
-	var bush_protos := _collect_real_tree_protos([REAL_SHRUB_GLTF, REAL_FERN_GLTF, REAL_BERRY_BUSH_GLB], 4000)
+	var bush_protos := _collect_real_tree_protos([REAL_SHRUB_GLTF, REAL_FERN_GLTF], 4000)
+	bush_protos.append(KERALA.make_taro_cluster_mesh())
+	var banana_protos := _collect_real_tree_protos([REAL_BANANA_CLUMP_GLB, REAL_BANANA_TREE_GLB])
+	if banana_protos.is_empty():
+		banana_protos.append(KERALA.make_banana_clump_mesh())
 	var bush_batches := {}
+	var banana_batches := {}
+	# Place lush real banana clumps & banana trees around the Tharavadu homestead perimeter
+	var b_spots := [
+		Vector2(-15.6, -11.8), Vector2(15.4, -11.4), Vector2(-15.8, -25.4),
+		Vector2(15.6, -18.5), Vector2(-16.0, -5.0), Vector2(16.0, -4.5),
+		Vector2(-95.0, -46.0), Vector2(92.0, -45.0),
+	]
+	for b_idx in range(b_spots.size()):
+		var b_spot: Vector2 = b_spots[b_idx]
+		var bp_banana: Dictionary = banana_protos[b_idx % banana_protos.size()]
+		var b_h := random.randf_range(2.6, 3.45)
+		var b_sf := b_h / maxf(float(bp_banana.height), 0.5)
+		var gy_b := surface_height(b_spot.x, b_spot.y) - 0.03
+		var xf_b := Transform3D(Basis(Vector3.UP, random.randf() * TAU).scaled(Vector3.ONE * b_sf), Vector3(b_spot.x, gy_b, b_spot.y)) * (bp_banana.offset as Transform3D)
+		_emit_multimesh_chunk(trees, "HomesteadBanana_%d_%d" % [int(b_spot.x), int(b_spot.y)], bp_banana.mesh, [xf_b], 0.0, 85.0, true, null)
+	# Scatter real banana clumps and trees across tropical forest clearings
+	for _bn in range(160):
+		var at_b := Vector2(random.randf_range(-370.0, 370.0), random.randf_range(-540.0, 68.0))
+		if absf(at_b.x) < 17.5 and at_b.y > -29.0 and at_b.y < 12.0:
+			continue
+		if _inside_neighbor_outpost(at_b, 2.5) or SOIL_TERRAIN.road_distance(at_b) < 4.8:
+			continue
+		var bi_b := random.randi_range(0, banana_protos.size() - 1)
+		var bp_b: Dictionary = banana_protos[bi_b]
+		var bh := random.randf_range(2.35, 3.55)
+		var bsf := bh / maxf(float(bp_b.height), 0.5)
+		var ckey_bn := Vector2i(floori(at_b.x / CHUNK_SIZE), floori(at_b.y / CHUNK_SIZE))
+		var gy_bn := surface_height(at_b.x, at_b.y) - 0.03
+		var xf_bn := Transform3D(Basis(Vector3.UP, random.randf() * TAU).scaled(Vector3.ONE * bsf), Vector3(at_b.x, gy_bn, at_b.y)) * (bp_b.offset as Transform3D)
+		if not banana_batches.has(ckey_bn):
+			banana_batches[ckey_bn] = []
+		while banana_batches[ckey_bn].size() < banana_protos.size():
+			banana_batches[ckey_bn].append([])
+		banana_batches[ckey_bn][bi_b].append(xf_bn)
+	for ckey_bn: Vector2i in banana_batches:
+		var blists: Array = banana_batches[ckey_bn]
+		for bi_b in range(blists.size()):
+			var xfs_b: Array = blists[bi_b]
+			if not xfs_b.is_empty():
+				_emit_multimesh_chunk(trees, "RealBanana3D_%d_%d_%d" % [ckey_bn.x, ckey_bn.y, bi_b], banana_protos[bi_b].mesh, xfs_b, 0.0, 85.0, true, null)
 	for _b in range(950):
 		var at := Vector2(random.randf_range(-380, 380), random.randf_range(-560, 72))
 		if absf(at.x) < 16.5 and at.y > -28.0 and at.y < 12.0:
 			continue
 		if at.x > 6.5 and at.x < 16.2 and at.y > -27.8 and at.y < -22.5:
+			continue
+		if _inside_neighbor_outpost(at, 2.0):
 			continue
 		if SOIL_TERRAIN.road_distance(at) < 4.4:
 			continue
@@ -1144,6 +1656,8 @@ func _build_forest() -> void:
 			var xfs: Array = lists[bi]
 			if not xfs.is_empty():
 				_emit_multimesh_chunk(trees, "RealShrub3D_%d_%d_%d" % [ckey.x, ckey.y, bi], bush_protos[bi].mesh, xfs, 0.0, 45.0, false, null)
+
+	_build_ground_grass(trees, random)
 
 	# Real Poly Haven cracked mossy deadfall trunks with colliders.
 	var dead_a := load(REAL_DEAD_TRUNK_A) as PackedScene
@@ -1222,17 +1736,20 @@ func _collect_variety_tree_protos() -> Array[Dictionary]:
 				var cx := aabb.position.x + aabb.size.x * 0.5
 				var cz := aabb.position.z + aabb.size.z * 0.5
 				var tint: Color = entry.tint
-				var tinted_mesh := mi.mesh.duplicate() as Mesh
-				for s in range(tinted_mesh.get_surface_count()):
-					var src_mat := tinted_mesh.surface_get_material(s) as StandardMaterial3D
-					if src_mat == null:
-						continue
-					var dup := src_mat.duplicate() as StandardMaterial3D
-					dup.albedo_color = dup.albedo_color * tint
-					dup.roughness = maxf(0.92, dup.roughness)
-					tinted_mesh.surface_set_material(s, dup)
+				var out_mesh := mi.mesh
+				if tint != Color.WHITE:
+					var tinted_mesh := mi.mesh.duplicate() as Mesh
+					for s in range(tinted_mesh.get_surface_count()):
+						var src_mat := tinted_mesh.surface_get_material(s) as StandardMaterial3D
+						if src_mat == null:
+							continue
+						var dup := src_mat.duplicate() as StandardMaterial3D
+						dup.albedo_color = dup.albedo_color * tint
+						dup.roughness = maxf(0.92, dup.roughness)
+						tinted_mesh.surface_set_material(s, dup)
+					out_mesh = tinted_mesh
 				protos.append({
-					"mesh": tinted_mesh,
+					"mesh": out_mesh,
 					"offset": Transform3D(Basis.IDENTITY, Vector3(-cx, -aabb.position.y, -cz)),
 					"height": float(entry.base_h),
 					"radius": float(entry.radius),
@@ -1321,13 +1838,17 @@ func _register_small_tree(pos: Vector3, radius: float, col: CollisionShape3D, or
 	_small_tree_grid[ck].append(rec)
 	return rec
 
-func _emit_multimesh_chunk(parent: Node3D, node_name: String, mesh: Mesh, xforms: Array, vis_begin: float, vis_end: float, shadows: bool, override_mat: Material, records: Array = [], is_proxy := false) -> void:
+func _emit_multimesh_chunk(parent: Node3D, node_name: String, mesh: Mesh, xforms: Array, vis_begin: float, vis_end: float, shadows: bool, override_mat: Material, records: Array = [], is_proxy := false, colors: Array = []) -> void:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
+	if not colors.is_empty():
+		mm.use_colors = true
 	mm.mesh = mesh
 	mm.instance_count = xforms.size()
 	for i in range(xforms.size()):
 		mm.set_instance_transform(i, xforms[i])
+		if not colors.is_empty():
+			mm.set_instance_color(i, colors[i])
 	var mmi := MultiMeshInstance3D.new()
 	mmi.name = node_name
 	mmi.multimesh = mm
@@ -1347,6 +1868,141 @@ func _emit_multimesh_chunk(parent: Node3D, node_name: String, mesh: Mesh, xforms
 			else:
 				rec["mmi"] = mmi
 				rec["idx"] = i
+
+func _make_grass_tuft_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var tuft_rng := RandomNumberGenerator.new()
+	tuft_rng.seed = 4077
+	var blades := 14
+	for b in range(blades):
+		var angle := (TAU * float(b) / float(blades)) + tuft_rng.randf_range(-0.28, 0.28)
+		var dir := Vector2(cos(angle), sin(angle))
+		var perp := Vector2(-dir.y, dir.x)
+		var is_outer := b % 2 == 1
+		var base_off := dir * (tuft_rng.randf_range(0.08, 0.24) if is_outer else tuft_rng.randf_range(0.01, 0.09))
+		var blade_h := tuft_rng.randf_range(0.28, 0.56) if not is_outer else tuft_rng.randf_range(0.22, 0.46)
+		var base_w := tuft_rng.randf_range(0.038, 0.062)
+		var lean := tuft_rng.randf_range(0.08, 0.24)
+		var segs := 3
+		for s in range(segs):
+			var t0 := float(s) / float(segs)
+			var t1 := float(s + 1) / float(segs)
+			var w0 := base_w * (1.0 - t0 * 0.80)
+			var w1 := base_w * (1.0 - t1 * 0.95)
+			var r0 := base_off + dir * (lean * t0 * t0)
+			var r1 := base_off + dir * (lean * t1 * t1)
+			var y0 := blade_h * t0
+			var y1 := blade_h * t1
+			var p00 := Vector3(r0.x - perp.x * w0, y0, r0.y - perp.y * w0)
+			var p01 := Vector3(r0.x + perp.x * w0, y0, r0.y + perp.y * w0)
+			var p10 := Vector3(r1.x - perp.x * w1, y1, r1.y - perp.y * w1)
+			var p11 := Vector3(r1.x + perp.x * w1, y1, r1.y + perp.y * w1)
+			var norm := Vector3(dir.x * 0.22, 0.95, dir.y * 0.22).normalized()
+			st.set_normal(norm)
+			st.set_uv(Vector2(0.0, t0))
+			st.add_vertex(p00)
+			st.set_normal(norm)
+			st.set_uv(Vector2(1.0, t0))
+			st.add_vertex(p01)
+			st.set_normal(norm)
+			st.set_uv(Vector2(1.0, t1))
+			st.add_vertex(p11)
+			st.set_normal(norm)
+			st.set_uv(Vector2(0.0, t0))
+			st.add_vertex(p00)
+			st.set_normal(norm)
+			st.set_uv(Vector2(1.0, t1))
+			st.add_vertex(p11)
+			st.set_normal(norm)
+			st.set_uv(Vector2(0.0, t1))
+			st.add_vertex(p10)
+	return st.commit()
+
+func _is_grass_spot_blocked(at: Vector2) -> bool:
+	if absf(at.x) < 15.2 and at.y > -13.2 and at.y < 14.5:
+		return true
+	if at.x > 6.5 and at.x < 16.2 and at.y > -27.8 and at.y < -22.5:
+		return true
+	if _inside_neighbor_outpost(at, 1.6):
+		return true
+	if SOIL_TERRAIN.road_distance(at) < 3.6:
+		return true
+	return false
+
+func _build_ground_grass(trees: Node3D, _random: RandomNumberGenerator) -> void:
+	const GRASS_CHUNK_SIZE := 48.0
+	var grass_mesh := _make_grass_tuft_mesh()
+	var grass_mat := ShaderMaterial.new()
+	grass_mat.shader = GRASS_SHADER
+	var grass_rng := RandomNumberGenerator.new()
+	grass_rng.randomize()
+	var shape_noise := FastNoiseLite.new()
+	shape_noise.seed = int(grass_rng.randi())
+	shape_noise.frequency = 0.16
+
+	var grass_batches := {}
+	var grass_colors := {}
+	var local_areas := 44
+	for a_idx in range(local_areas):
+		var near_zone := a_idx < 22
+		var center := Vector2.ZERO
+		var found_center := false
+		for _try in range(24):
+			var cx := grass_rng.randf_range(-88.0, 88.0) if near_zone else grass_rng.randf_range(-215.0, 215.0)
+			var cz := grass_rng.randf_range(-135.0, 48.0) if near_zone else grass_rng.randf_range(-330.0, 68.0)
+			var cand := Vector2(cx, cz)
+			if not _is_grass_spot_blocked(cand):
+				center = cand
+				found_center = true
+				break
+		if not found_center:
+			continue
+
+		var area_radius := grass_rng.randf_range(5.2, 10.8)
+		var area_dry := grass_rng.randf_range(0.10, 0.72)
+		# Multi-lobe organic footprint so each random local area forms natural drifting meadows.
+		var lobes := [
+			{"pos": center, "rad": area_radius},
+			{"pos": center + Vector2.from_angle(grass_rng.randf() * TAU) * (area_radius * 0.55), "rad": area_radius * grass_rng.randf_range(0.55, 0.85)},
+			{"pos": center + Vector2.from_angle(grass_rng.randf() * TAU) * (area_radius * 0.52), "rad": area_radius * grass_rng.randf_range(0.45, 0.75)},
+		]
+		var target_tufts := int(area_radius * area_radius * grass_rng.randf_range(4.2, 5.8))
+		for _t in range(target_tufts):
+			var lobe: Dictionary = lobes[grass_rng.randi_range(0, lobes.size() - 1)]
+			var l_center: Vector2 = lobe.pos
+			var l_rad: float = float(lobe.rad)
+			var ang := grass_rng.randf() * TAU
+			var dist_frac := sqrt(grass_rng.randf())
+			var at := l_center + Vector2(cos(ang), sin(ang)) * (dist_frac * l_rad)
+			if _is_grass_spot_blocked(at):
+				continue
+			# Organic ragged edge breakup via 2D noise.
+			var edge_n := shape_noise.get_noise_2dv(at) * 0.38
+			if dist_frac + edge_n > 0.98:
+				continue
+			var gy := surface_height(at.x, at.y) - 0.03
+			var hx := surface_height(at.x + 0.4, at.y) - surface_height(at.x - 0.4, at.y)
+			var hz := surface_height(at.x, at.y + 0.4) - surface_height(at.x, at.y - 0.4)
+			var normal := Vector3(-hx, 0.8, -hz).normalized()
+			var yaw_basis := Basis(Vector3.UP, grass_rng.randf() * TAU)
+			var tilt_basis := Basis(Quaternion(Vector3.UP, normal))
+			# Taller & thicker toward the core of the patch, tapering naturally at the fringe.
+			var core_t := clampf(1.0 - dist_frac * 0.75, 0.25, 1.0)
+			var sx := grass_rng.randf_range(0.85, 1.48) * lerpf(0.75, 1.15, core_t)
+			var sy := grass_rng.randf_range(0.78, 1.52) * lerpf(0.58, 1.18, core_t)
+			var basis := (tilt_basis * yaw_basis).scaled(Vector3(sx, sy, sx))
+			var ckey := Vector2i(floori(at.x / GRASS_CHUNK_SIZE), floori(at.y / GRASS_CHUNK_SIZE))
+			if not grass_batches.has(ckey):
+				grass_batches[ckey] = []
+				grass_colors[ckey] = []
+			grass_batches[ckey].append(Transform3D(basis, Vector3(at.x, gy, at.y)))
+			var lush := Color(0.66, 1.06, 0.44)
+			var dry := Color(0.92, 0.96, 0.46)
+			var tint := lush.lerp(dry, clampf(area_dry + (1.0 - core_t) * 0.25 + grass_rng.randf_range(-0.12, 0.12), 0.0, 1.0))
+			grass_colors[ckey].append(tint)
+	for ckey: Vector2i in grass_batches:
+		_emit_multimesh_chunk(trees, "GroundGrass3D_%d_%d" % [ckey.x, ckey.y], grass_mesh, grass_batches[ckey], 0.0, 68.0, false, grass_mat, [], false, grass_colors[ckey])
 
 func _solar_panel(at: Vector3) -> void:
 	for dx in [-1.15, 1.15]:
@@ -1396,9 +2052,13 @@ func is_gate_open() -> bool:
 	return gate_open
 
 func step(delta: float) -> void:
+	step_doors(delta)
 	step_gate(delta)
+	_step_outpost_gates(delta)
 	_update_falling_trees(delta)
 	_update_weather(delta)
+	_update_flood(delta)
+	_update_mg_fx(delta)
 	_update_distant_fire(delta)
 	_update_electric_fx(delta)
 	_update_wildlife(delta)
@@ -1499,7 +2159,18 @@ func alert_wildlife(source: Vector3, radius := 36.0) -> void:
 			c.call("startle", source, radius + 8.0)
 
 func get_weather_label() -> String:
+	if flood_level > 2.52:
+		return "STORM · FLOOD" if storm_intensity > 0.45 else "FLOOD"
 	return "STORM" if storm_intensity > 0.45 else "RAIN"
+
+func flood_depth_at(at: Vector3) -> float:
+	if flood_level <= 2.40 or _is_inside_bunker(at):
+		return 0.0
+	if at.x >= -105.0 and at.x <= -102.0 and at.z >= -47.2 and at.z <= -41.6:
+		return 0.0
+	if at.x >= 100.0 and at.x <= 103.0 and at.z >= -34.4 and at.z <= -28.8:
+		return 0.0
+	return maxf(0.0, flood_level - surface_height(at.x, at.z))
 
 func get_minimap_data() -> Dictionary:
 	var live_animals: Array[Vector2] = []
@@ -1515,6 +2186,16 @@ func get_minimap_data() -> Dictionary:
 		var cn: Node3D = _clue_nodes[cid]
 		if is_instance_valid(cn):
 			clue_pts.append({"id": cid, "pos": Vector2(cn.global_position.x, cn.global_position.z)})
+	var outpost_pts: Array[Dictionary] = []
+	for op in outposts:
+		outpost_pts.append({
+			"name": op.name,
+			"owner": op.owner,
+			"center": op.center,
+			"half_w": op.half_w,
+			"half_d": op.half_d,
+			"gate_world": Vector2(op.gate_world.x, op.gate_world.z),
+		})
 	return {
 		"paved_roads": SOIL_TERRAIN.PAVED_ROADS,
 		"soil_roads": SOIL_TERRAIN.SOIL_ROADS,
@@ -1524,6 +2205,7 @@ func get_minimap_data() -> Dictionary:
 		"gate_open": gate_open,
 		"watchtower": WATCHTOWER,
 		"fire": DISTANT_FIRE,
+		"outposts": outpost_pts,
 		"blockades": _roadblocks,
 		"poles": _pole_records,
 		"caches": _cache_displays,
@@ -1612,22 +2294,26 @@ func _build_watchtower() -> void:
 	var tower := Node3D.new()
 	tower.name = "Watchtower"
 	add_child(tower)
-	# Four corner support legs extending from ground up to Level 2 parapets.
+	# Four corner teakwood support legs on red laterite plinth footings extending up to pavilion roof.
 	for sx: int in [-1, 1]:
 		for sz: int in [-1, 1]:
 			var px: float = WATCHTOWER.x + sx * (half - 0.14)
 			var pz: float = WATCHTOWER.y + sz * (half - 0.14)
 			var ground_y := surface_height(px, pz)
 			var post_bottom := ground_y - 0.25
-			var post_top := tower_deck_y + (2.05 if sx == 1 and sz == 1 else 0.92)
+			var post_top := tower_deck_y + 2.38
 			var post_h := post_top - post_bottom
-			box(Vector3(px, post_bottom + post_h * 0.5, pz), Vector3(0.22, post_h, 0.22), material.wood, tower, true)
-			box(Vector3(px, ground_y + 0.04, pz), Vector3(0.32, 0.08, 0.32), material.rust, tower)
-	# Cross-bracing beams between tower legs on both lower and upper bays.
+			box(Vector3(px, post_bottom + post_h * 0.5, pz), Vector3(0.22, post_h, 0.22), material.teak, tower, true)
+			box(Vector3(px, ground_y + 0.14, pz), Vector3(0.42, 0.28, 0.42), material.laterite, tower)
+	# Kerala Madappura Mangalore terracotta pavilion roof above top watchtower deck
+	KERALA.build_mangalore_gable_roof(self, tower, Vector3(WATCHTOWER.x, tower_deck_y + 2.38, WATCHTOWER.y), WATCHTOWER_SIZE + 0.2, WATCHTOWER_SIZE + 0.2, 1.05, 0.55, true, true, false)
+	# Cross-bracing beams between tower legs on both lower and upper bays (keep West entry open on upper bay).
 	for brace_y in [base_y + WATCHTOWER_HEIGHT * 0.45, tower_level1_y + UPPER_RISE * 0.55]:
 		for face_z in [WATCHTOWER.y - half + 0.14, WATCHTOWER.y + half - 0.14]:
 			box(Vector3(WATCHTOWER.x, brace_y, face_z), Vector3(WATCHTOWER_SIZE - 0.28, 0.14, 0.12), material.wood, tower)
 		for face_x in [WATCHTOWER.x - half + 0.14, WATCHTOWER.x + half - 0.14]:
+			if brace_y > tower_level1_y and face_x < WATCHTOWER.x:
+				continue
 			box(Vector3(face_x, brace_y, WATCHTOWER.y), Vector3(0.12, 0.14, WATCHTOWER_SIZE - 0.28), material.wood, tower)
 
 	# Level 1 deck (open West side for Flight 1 arrival and Flight 2A departure) & Level 2 top deck.
@@ -1675,6 +2361,7 @@ func _build_watchtower() -> void:
 	tower_ammo_north_display = _ammo_stockpile(north_crate_at, 3)
 	var mid_crate_at := Vector3(WATCHTOWER.x + half - 0.58, tower_level1_y + 0.08, WATCHTOWER.y + half - 0.58)
 	tower_ammo_mid_display = _ammo_stockpile(mid_crate_at, 3)
+	_build_watchtower_mg(tower, half)
 
 func _ammo_stockpile(at: Vector3, count := 3) -> Node3D:
 	var holder := Node3D.new()
@@ -1698,7 +2385,7 @@ func _ammo_stockpile(at: Vector3, count := 3) -> Node3D:
 	return holder
 
 func dynamic_points(session) -> Dictionary:
-	var result := {}
+	var result := door_points(session)
 	var bench := marker(^"Pickups/BenchAmmo")
 	if not ammo_collected and bench != null:
 		result[&"bench_ammo"] = bench.global_position
@@ -1708,6 +2395,10 @@ func dynamic_points(session) -> Dictionary:
 		result[&"tower_ammo_north"] = tower_ammo_north_display.global_position
 	if not tower_ammo_mid_collected and tower_ammo_mid_display != null:
 		result[&"tower_ammo_mid"] = tower_ammo_mid_display.global_position
+	if _mg_root != null:
+		result[&"watchtower_mg"] = _mg_root.global_position
+	if _mg_ammo_dump != null:
+		result[&"watchtower_mg_ammo"] = _mg_ammo_dump.global_position
 	for cache_id: StringName in _cache_displays:
 		if not _cache_collected.get(cache_id, false):
 			var node: Node3D = _cache_displays[cache_id]
@@ -1728,6 +2419,8 @@ func dynamic_points(session) -> Dictionary:
 	return result
 
 func try_interact(id: StringName, session) -> bool:
+	if try_door_interact(id, session):
+		return true
 	if id == &"workbench":
 		session.open_workbench()
 		return true
@@ -1758,30 +2451,44 @@ func try_interact(id: StringName, session) -> bool:
 		ammo_display.hide()
 		session.rules.say("Thirty spare rounds taken from the workbench.")
 		return true
+	if id == &"watchtower_mg":
+		session.enter_watchtower_mg()
+		return true
+	if id == &"watchtower_mg_ammo":
+		session.mg_reserve += 2000
+		session.add_weapon_reserve(0, 120)
+		session.add_weapon_reserve(1, 80)
+		session.add_weapon_reserve(2, 60)
+		session.rules.say("Watchtower ammo dump: +2000 Heavy MG rounds & +260 firearm rounds!")
+		return true
 	if id == &"tower_ammo":
-		session.add_weapon_reserve(0, 30)
-		session.add_weapon_reserve(1, 24)
-		session.add_weapon_reserve(2, 20)
-		session.add_weapon_reserve(3, 15)
+		session.add_weapon_reserve(0, 120)
+		session.add_weapon_reserve(1, 80)
+		session.add_weapon_reserve(2, 60)
+		session.add_weapon_reserve(3, 45)
+		session.add_weapon_reserve(4, 150)
+		session.mg_reserve += 1000
 		tower_ammo_collected = true
 		tower_ammo_display.hide()
-		session.rules.say("Watchtower top crate: +30 Sidearm, +24 Revolver, +20 Sniper, +15 Bolts!")
+		session.rules.say("Watchtower top crate: +1000 MG, +120 Sidearm, +80 Revolver, +60 Sniper, +45 Bolts, +150 Fuel!")
 		return true
 	if id == &"tower_ammo_north":
-		session.add_weapon_reserve(1, 20)
-		session.add_weapon_reserve(2, 24)
-		session.decoys += 2
+		session.add_weapon_reserve(1, 80)
+		session.add_weapon_reserve(2, 60)
+		session.mg_reserve += 1000
+		session.decoys += 4
 		tower_ammo_north_collected = true
 		tower_ammo_north_display.hide()
-		session.rules.say("Watchtower sniper cases: +24 Sniper, +20 Revolver, +2 Decoys!")
+		session.rules.say("Watchtower sniper & MG cases: +1000 MG, +60 Sniper, +80 Revolver, +4 Decoys!")
 		return true
 	if id == &"tower_ammo_mid":
-		session.add_weapon_reserve(0, 36)
-		session.add_weapon_reserve(1, 24)
-		session.add_weapon_reserve(3, 16)
+		session.add_weapon_reserve(0, 140)
+		session.add_weapon_reserve(1, 80)
+		session.add_weapon_reserve(3, 48)
+		session.mg_reserve += 1000
 		tower_ammo_mid_collected = true
 		tower_ammo_mid_display.hide()
-		session.rules.say("Watchtower lower deck crate: +36 Sidearm, +24 Revolver, +16 Bolts!")
+		session.rules.say("Watchtower lower deck crate: +1000 MG, +140 Sidearm, +80 Revolver, +48 Bolts!")
 		return true
 	if id == &"checkpoint_cache":
 		session.rules.reserve += 24
@@ -1820,6 +2527,9 @@ func try_interact(id: StringName, session) -> bool:
 	return false
 
 func prompt_for(id: StringName, session) -> String:
+	var door_prompt := door_prompt_for(id)
+	if not door_prompt.is_empty():
+		return door_prompt
 	if id == &"workbench":
 		return "E  Use Workshop Workbench (Craft & Upgrades)"
 	if id == &"sanctuary_bowl":
@@ -1841,6 +2551,10 @@ func prompt_for(id: StringName, session) -> String:
 				return r.rescue_action_prompt()
 	if id == &"bench_ammo":
 		return "E  Pick up thirty spare rounds"
+	if id == &"watchtower_mg":
+		return "E  Man Heavy Machine Gun (%d / %d)" % [int(session.mg_loaded), int(session.mg_reserve)]
+	if id == &"watchtower_mg_ammo":
+		return "E  Resupply from Watchtower Ammo Dump (+2000 MG & Reserve)"
 	if id == &"tower_ammo":
 		return "E  Take watchtower top ammo stockpile (all weapons)"
 	if id == &"tower_ammo_north":
@@ -1943,8 +2657,10 @@ render_mode unshaded, cull_disabled, depth_draw_never, blend_mix;
 uniform sampler2D drop_tex : source_color, filter_linear_mipmap;
 uniform vec4 tint_color : source_color = vec4(0.78, 0.86, 0.97, 0.46);
 uniform float wind_tilt = 0.08;
+uniform float lightning_boost = 0.0;
 
 varying vec3 world_pos;
+varying float cam_dist;
 
 void vertex() {
 	vec3 center = MODEL_MATRIX[3].xyz;
@@ -1972,6 +2688,7 @@ void vertex() {
 		vec4(center, 1.0)
 	);
 	world_pos = center + right_w * (VERTEX.x * sx) + up_w * (VERTEX.y * sy);
+	cam_dist = length(INV_VIEW_MATRIX[3].xyz - world_pos);
 	MODELVIEW_MATRIX = VIEW_MATRIX * world_mat;
 }
 
@@ -1983,38 +2700,40 @@ void fragment() {
 	if (in_main_bunker || in_utility || in_north_stairs || in_south_stairs || world_pos.y <= 1.35) {
 		discard;
 	}
+	float dist_fade = smoothstep(0.65, 1.65, cam_dist) * (1.0 - smoothstep(10.5, 17.5, cam_dist));
 	vec4 tex = texture(drop_tex, UV);
-	ALBEDO = tint_color.rgb;
-	ALPHA = tex.a * tint_color.a;
+	vec3 lit = tint_color.rgb + vec3(0.24, 0.30, 0.42) * clamp(lightning_boost, 0.0, 1.5);
+	ALBEDO = lit;
+	ALPHA = tex.a * tint_color.a * dist_fade;
 }
 """
 
 	var rain_proc := ParticleProcessMaterial.new()
 	rain_proc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	rain_proc.emission_box_extents = Vector3(11.0, 4.5, 11.0)
-	rain_proc.direction = Vector3(0.08, -1.0, 0.05)
-	rain_proc.spread = 5.0
-	rain_proc.initial_velocity_min = 9.5
-	rain_proc.initial_velocity_max = 12.2
-	rain_proc.gravity = Vector3(0.0, -3.5, 0.0)
+	rain_proc.emission_box_extents = Vector3(11.5, 4.8, 11.5)
+	rain_proc.direction = Vector3(0.10, -1.0, 0.06)
+	rain_proc.spread = 4.0
+	rain_proc.initial_velocity_min = 13.5
+	rain_proc.initial_velocity_max = 17.2
+	rain_proc.gravity = Vector3(0.0, -4.2, 0.0)
 	rain_proc.scale_min = 0.72
-	rain_proc.scale_max = 1.25
+	rain_proc.scale_max = 1.28
 	var rain_mat := ShaderMaterial.new()
 	rain_mat.shader = rain_shader
 	rain_mat.set_shader_parameter("drop_tex", _rain_drop_texture())
-	rain_mat.set_shader_parameter("tint_color", Color(0.78, 0.86, 0.97, 0.46))
-	rain_mat.set_shader_parameter("wind_tilt", 0.08)
+	rain_mat.set_shader_parameter("tint_color", Color(0.76, 0.85, 0.96, 0.42))
+	rain_mat.set_shader_parameter("wind_tilt", 0.10)
 	_rain_shader_mat = rain_mat
 	var rain_quad := QuadMesh.new()
-	rain_quad.size = Vector2(0.036, 0.14)
+	rain_quad.size = Vector2(0.015, 0.54)
 	rain_quad.material = rain_mat
 	rain_particles = GPUParticles3D.new()
 	rain_particles.name = "LightRain"
-	rain_particles.amount = 950
-	rain_particles.lifetime = 0.78
-	rain_particles.preprocess = 0.65
+	rain_particles.amount = 1400
+	rain_particles.lifetime = 0.65
+	rain_particles.preprocess = 0.55
 	rain_particles.local_coords = false
-	rain_particles.visibility_aabb = AABB(Vector3(-14, -12, -14), Vector3(28, 18, 28))
+	rain_particles.visibility_aabb = AABB(Vector3(-15, -13, -15), Vector3(30, 20, 30))
 	rain_particles.process_material = rain_proc
 	rain_particles.draw_pass_1 = rain_quad
 	rain_particles.emitting = false
@@ -2023,32 +2742,62 @@ void fragment() {
 	var storm_proc := ParticleProcessMaterial.new()
 	storm_proc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 	storm_proc.emission_box_extents = Vector3(13.5, 5.2, 13.5)
-	storm_proc.direction = Vector3(0.26, -1.0, 0.14)
-	storm_proc.spread = 8.0
-	storm_proc.initial_velocity_min = 14.5
-	storm_proc.initial_velocity_max = 18.8
-	storm_proc.gravity = Vector3(0.0, -5.5, 0.0)
-	storm_proc.scale_min = 0.88
-	storm_proc.scale_max = 1.55
+	storm_proc.direction = Vector3(0.28, -1.0, 0.16)
+	storm_proc.spread = 7.0
+	storm_proc.initial_velocity_min = 18.0
+	storm_proc.initial_velocity_max = 23.2
+	storm_proc.gravity = Vector3(0.0, -6.5, 0.0)
+	storm_proc.scale_min = 0.85
+	storm_proc.scale_max = 1.50
 	_storm_rain_mat = ShaderMaterial.new()
 	_storm_rain_mat.shader = rain_shader
 	_storm_rain_mat.set_shader_parameter("drop_tex", _rain_drop_texture())
-	_storm_rain_mat.set_shader_parameter("tint_color", Color(0.82, 0.90, 1.0, 0.68))
-	_storm_rain_mat.set_shader_parameter("wind_tilt", 0.25)
+	_storm_rain_mat.set_shader_parameter("tint_color", Color(0.80, 0.89, 0.99, 0.62))
+	_storm_rain_mat.set_shader_parameter("wind_tilt", 0.27)
 	var storm_quad := QuadMesh.new()
-	storm_quad.size = Vector2(0.044, 0.20)
+	storm_quad.size = Vector2(0.020, 0.78)
 	storm_quad.material = _storm_rain_mat
 	storm_rain_particles = GPUParticles3D.new()
 	storm_rain_particles.name = "IntenseStormRain"
-	storm_rain_particles.amount = 2400
-	storm_rain_particles.lifetime = 0.62
-	storm_rain_particles.preprocess = 0.45
+	storm_rain_particles.amount = 2900
+	storm_rain_particles.lifetime = 0.52
+	storm_rain_particles.preprocess = 0.40
 	storm_rain_particles.local_coords = false
 	storm_rain_particles.visibility_aabb = AABB(Vector3(-16, -14, -16), Vector3(32, 22, 32))
 	storm_rain_particles.process_material = storm_proc
 	storm_rain_particles.draw_pass_1 = storm_quad
 	storm_rain_particles.emitting = false
 	weather_rig.add_child(storm_rain_particles)
+
+	var mist_proc := ParticleProcessMaterial.new()
+	mist_proc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	mist_proc.emission_box_extents = Vector3(10.0, 1.4, 10.0)
+	mist_proc.direction = Vector3(0.95, 0.06, 0.52)
+	mist_proc.spread = 24.0
+	mist_proc.initial_velocity_min = 1.8
+	mist_proc.initial_velocity_max = 4.2
+	mist_proc.gravity = Vector3(0.0, 0.08, 0.0)
+	_rain_mist_mat = ShaderMaterial.new()
+	_rain_mist_mat.shader = rain_shader
+	_rain_mist_mat.set_shader_parameter("drop_tex", _soft_dot_texture())
+	_rain_mist_mat.set_shader_parameter("tint_color", Color(0.68, 0.76, 0.85, 0.065))
+	_rain_mist_mat.set_shader_parameter("wind_tilt", 0.0)
+	var mist_quad := QuadMesh.new()
+	mist_quad.size = Vector2(2.8, 1.6)
+	mist_quad.material = _rain_mist_mat
+	rain_mist_particles = GPUParticles3D.new()
+	rain_mist_particles.name = "RainMist"
+	rain_mist_particles.amount = 36
+	rain_mist_particles.lifetime = 2.6
+	rain_mist_particles.preprocess = 1.0
+	rain_mist_particles.local_coords = false
+	rain_mist_particles.visibility_aabb = AABB(Vector3(-15, -8, -15), Vector3(30, 14, 30))
+	rain_mist_particles.process_material = mist_proc
+	rain_mist_particles.draw_pass_1 = mist_quad
+	rain_mist_particles.emitting = false
+	weather_rig.add_child(rain_mist_particles)
+
+	_init_rain_splashes()
 
 	_bolt_rig = Node3D.new()
 	_bolt_rig.name = "LightningBoltRig"
@@ -2107,6 +2856,11 @@ void fragment() {
 		rain_audio.volume_db = -28.0
 		add_child(rain_audio)
 		rain_audio.play()
+		storm_wind_audio = AudioStreamPlayer.new()
+		storm_wind_audio.stream = _storm_wind_sample()
+		storm_wind_audio.volume_db = -60.0
+		add_child(storm_wind_audio)
+		storm_wind_audio.play()
 		thunder_audio = AudioStreamPlayer.new()
 		thunder_audio.stream = _thunder_sample()
 		thunder_audio.volume_db = -14.0
@@ -2176,7 +2930,7 @@ func _add_bolt_quad(st: SurfaceTool, a: Vector3, b: Vector3, half_side: Vector3)
 	st.add_vertex(b - half_side)
 
 func _apply_weather_lighting() -> void:
-	var flash_glow := clampf(lightning_flash, 0.0, 2.2)
+	var flash_glow := 0.0 if _in_bunker_view else clampf(lightning_flash, 0.0, 2.2)
 	if sky_shader != null:
 		sky_shader.set_shader_parameter("lightning", flash_glow)
 	if moon != null and sky != null:
@@ -2184,12 +2938,13 @@ func _apply_weather_lighting() -> void:
 		moon.light_energy = _base_moon_energy + flash_glow * 1.45
 		sky.ambient_light_energy = _base_ambient_energy + flash_glow * 0.28
 		sky.fog_light_color = _base_fog_color.lerp(Color("#4f6992"), clampf(flash_glow * 0.44, 0.0, 1.0))
-		sky.fog_density = _base_fog_density + storm_intensity * 0.015
+		sky.fog_density = 0.0 if _in_bunker_view else (_base_fog_density + storm_intensity * 0.015)
+		sky.fog_height_density = 0.0 if _in_bunker_view else 0.10
 	if ground_material != null:
 		ground_material.set_shader_parameter("edge_fog_color", _base_fog_color)
 	if _bolt_mesh != null and _bolt_mat != null:
 		var bolt_alpha := clampf((lightning_flash - 0.18) * 1.25, 0.0, 1.0)
-		_bolt_mesh.visible = bolt_alpha > 0.04 and storm_intensity > 0.15
+		_bolt_mesh.visible = (not _in_bunker_view) and bolt_alpha > 0.04 and storm_intensity > 0.15
 		_bolt_mat.albedo_color.a = bolt_alpha
 
 func _update_weather(delta: float) -> void:
@@ -2210,6 +2965,7 @@ func _update_weather(delta: float) -> void:
 	var player_in_bunker := eli != null and _is_inside_bunker(eli.global_position)
 	var cam_in_bunker := cam == null or _is_inside_bunker(cam.global_position)
 	var outside_weather := cam != null and not player_in_bunker and not cam_in_bunker
+	_in_bunker_view = player_in_bunker and cam_in_bunker
 	if cam != null and weather_rig != null:
 		weather_rig.global_position = cam.global_position + Vector3(0.0, 3.6, 0.0)
 	if rain_particles != null:
@@ -2217,16 +2973,29 @@ func _update_weather(delta: float) -> void:
 		rain_particles.speed_scale = lerpf(1.0, 1.45, storm_intensity)
 		rain_particles.amount_ratio = lerpf(0.75, 1.0, storm_intensity)
 	if _rain_shader_mat != null:
-		_rain_shader_mat.set_shader_parameter("wind_tilt", lerpf(0.08, 0.24, storm_intensity))
-		_rain_shader_mat.set_shader_parameter("tint_color", Color(0.78, 0.86, 0.97, lerpf(0.42, 0.68, storm_intensity)))
+		_rain_shader_mat.set_shader_parameter("wind_tilt", lerpf(0.10, 0.26, storm_intensity))
+		_rain_shader_mat.set_shader_parameter("tint_color", Color(0.76, 0.85, 0.96, lerpf(0.38, 0.62, storm_intensity)))
+		_rain_shader_mat.set_shader_parameter("lightning_boost", lightning_flash)
+	if _storm_rain_mat != null:
+		_storm_rain_mat.set_shader_parameter("lightning_boost", lightning_flash)
 	if storm_rain_particles != null:
 		storm_rain_particles.emitting = outside_weather and storm_intensity > 0.04
 		storm_rain_particles.amount_ratio = clampf(storm_intensity, 0.0, 1.0)
+	if rain_mist_particles != null:
+		rain_mist_particles.emitting = outside_weather
+		rain_mist_particles.amount_ratio = lerpf(0.28, 1.0, storm_intensity)
+	if _rain_mist_mat != null:
+		_rain_mist_mat.set_shader_parameter("tint_color", Color(0.68, 0.76, 0.85, lerpf(0.045, 0.11, storm_intensity)))
+		_rain_mist_mat.set_shader_parameter("lightning_boost", lightning_flash * 0.55)
+	_update_rain_splashes(delta, cam, outside_weather)
 	if snow_particles != null:
-		snow_particles.emitting = outside_weather and storm_intensity < 0.55
+		snow_particles.emitting = false
 	if rain_audio != null:
-		var target_rain_db := lerpf(-26.5, -12.0, storm_intensity) if outside_weather else lerpf(-58.0, -40.0, storm_intensity)
+		var target_rain_db := lerpf(-24.5, -10.5, storm_intensity) if outside_weather else lerpf(-54.0, -38.0, storm_intensity)
 		rain_audio.volume_db = lerpf(rain_audio.volume_db, target_rain_db, minf(1.0, delta * 3.8))
+	if storm_wind_audio != null:
+		var wind_db := lerpf(-56.0, -17.5, smoothstep(0.12, 1.0, storm_intensity)) if outside_weather else lerpf(-64.0, -42.0, storm_intensity)
+		storm_wind_audio.volume_db = lerpf(storm_wind_audio.volume_db, wind_db, minf(1.0, delta * 2.5))
 
 	lightning_timer -= delta
 	if lightning_timer <= 0.0:
@@ -2258,6 +3027,93 @@ func _update_weather(delta: float) -> void:
 			if storm_intensity > 0.65 and eli != null:
 				alert_wildlife(eli.global_position, 26.0)
 	_apply_weather_lighting()
+
+func _build_flood() -> void:
+	flood_cooldown = _storm_rng.randf_range(600.0, 1080.0)
+	var flood_shader := Shader.new()
+	flood_shader.code = """
+shader_type spatial;
+render_mode blend_mix, depth_draw_never, cull_disabled;
+
+uniform vec3 water_color : source_color = vec3(0.10, 0.16, 0.14);
+uniform vec3 foam_color : source_color = vec3(0.32, 0.40, 0.37);
+varying vec3 wpos;
+
+void vertex() {
+	vec3 world_v = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	float ripple = sin(world_v.x * 0.55 + TIME * 1.8) * cos(world_v.z * 0.50 - TIME * 1.4) * 0.018;
+	VERTEX.y += ripple;
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+void fragment() {
+	bool in_main_bunker = abs(wpos.x) <= 14.35 && wpos.z >= -6.90 && wpos.z <= 5.25 && wpos.y <= 4.60;
+	bool in_utility = abs(wpos.x) <= 14.35 && wpos.z >= 8.85 && wpos.z <= 16.20 && wpos.y <= 2.85;
+	bool in_north_stairs = abs(wpos.x) <= 1.55 && wpos.z >= -13.00 && wpos.z <= -6.60 && wpos.y <= 6.20;
+	bool in_south_stairs = abs(wpos.x) <= 1.55 && wpos.z >= 4.95 && wpos.z <= 9.35 && wpos.y <= 4.35;
+	bool in_lara_stairs = wpos.x >= -105.0 && wpos.x <= -102.0 && wpos.z >= -47.2 && wpos.z <= -41.6;
+	bool in_maya_stairs = wpos.x >= 100.0 && wpos.x <= 103.0 && wpos.z >= -34.4 && wpos.z <= -28.8;
+	if (in_main_bunker || in_utility || in_north_stairs || in_south_stairs || in_lara_stairs || in_maya_stairs) {
+		discard;
+	}
+	float w1 = sin(wpos.x * 2.2 + TIME * 2.1) * cos(wpos.z * 1.9 - TIME * 1.7);
+	float w2 = sin((wpos.x + wpos.z) * 3.1 - TIME * 2.6);
+	vec3 n = normalize(vec3((w1 + w2) * 0.08, 1.0, (w1 - w2) * 0.08));
+	NORMAL = (VIEW_MATRIX * vec4(n, 0.0)).xyz;
+	float fres = pow(1.0 - clamp(dot(normalize(VIEW), NORMAL), 0.0, 1.0), 3.0);
+	ALBEDO = mix(water_color, foam_color, clamp(fres * 0.55 + (w1 + 1.0) * 0.06, 0.0, 1.0));
+	ROUGHNESS = 0.09;
+	METALLIC = 0.08;
+	SPECULAR = 0.78;
+	ALPHA = clamp(0.62 + fres * 0.28, 0.58, 0.90);
+}
+"""
+	_flood_mat = ShaderMaterial.new()
+	_flood_mat.shader = flood_shader
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(880.0, 760.0)
+	plane.subdivide_width = 96
+	plane.subdivide_depth = 84
+	_flood_mesh = MeshInstance3D.new()
+	_flood_mesh.name = "FloodWater"
+	_flood_mesh.mesh = plane
+	_flood_mesh.material_override = _flood_mat
+	_flood_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_flood_mesh.position = Vector3(0.0, FLOOD_DRY_Y, -245.0)
+	_flood_mesh.visible = false
+	add_child(_flood_mesh)
+
+func start_flood(duration := -1.0) -> void:
+	flood_active = true
+	flood_remaining = duration if duration > 0.0 else _storm_rng.randf_range(FLOOD_DURATION_MIN, FLOOD_DURATION_MAX)
+	flood_target = _storm_rng.randf_range(FLOOD_PEAK_MIN, FLOOD_PEAK_MAX)
+	var session := get_parent()
+	if session != null and session.get("rules") != null:
+		var mins := maxi(1, int(round(flood_remaining / 60.0)))
+		session.get("rules").say("Flash flood! Low roads are flooding (~%d min) — drive slowly." % mins)
+
+func _update_flood(delta: float) -> void:
+	if flood_active:
+		flood_remaining = maxf(0.0, flood_remaining - delta)
+		if flood_remaining <= 0.0:
+			flood_active = false
+			flood_target = FLOOD_DRY_Y
+			flood_cooldown = _storm_rng.randf_range(FLOOD_INTERVAL_MIN, FLOOD_INTERVAL_MAX)
+			var session := get_parent()
+			if session != null and session.get("rules") != null:
+				session.get("rules").say("Floodwaters are receding. Roads are clearing.")
+	else:
+		flood_cooldown = maxf(0.0, flood_cooldown - delta)
+		if flood_cooldown <= 0.0 and storm_intensity > 0.35:
+			if _storm_rng.randf() < 0.35:
+				start_flood()
+			else:
+				flood_cooldown = _storm_rng.randf_range(240.0, 480.0)
+	var rate := 0.09 if flood_target > flood_level else 0.065
+	flood_level = move_toward(flood_level, flood_target, delta * rate)
+	if _flood_mesh != null:
+		_flood_mesh.position.y = flood_level
+		_flood_mesh.visible = flood_level > FLOOD_DRY_Y + 0.05
 
 func _build_distant_fire() -> void:
 	var at := Vector3(DISTANT_FIRE.x, surface_height(DISTANT_FIRE.x, DISTANT_FIRE.y), DISTANT_FIRE.y)
@@ -2366,37 +3222,172 @@ func _soft_dot_texture() -> ImageTexture:
 	return ImageTexture.create_from_image(img)
 
 func _rain_drop_texture() -> ImageTexture:
-	var w := 24
-	var h := 48
+	var w := 16
+	var h := 64
 	var img := Image.create_empty(w, h, false, Image.FORMAT_RGBA8)
 	for y in range(h):
-		var v := float(y) / float(h - 1) # 0 = top tail, 1 = bottom droplet tip
-		# Teardrop envelope: soft rounded bead near v=0.78, tapering gently toward top tail v=0.05
-		var tip := 1.0 - smoothstep(0.76, 0.98, v)
-		var tail := smoothstep(0.02, 0.78, v)
-		var profile := lerpf(0.22, 0.95, smoothstep(0.08, 0.78, v)) * tip
-		var half_w := maxf(0.08, profile)
+		var v := float(y) / float(h - 1) # 0 = top motion tail, 1 = bottom droplet tip
+		var tip := 1.0 - smoothstep(0.84, 0.99, v)
+		var tail := smoothstep(0.02, 0.72, v)
+		var profile := lerpf(0.16, 0.85, smoothstep(0.15, 0.82, v)) * tip
+		var half_w := maxf(0.06, profile)
 		for x in range(w):
 			var u := (float(x) - (w - 1) * 0.5) / ((w - 1) * 0.5)
 			var rx := absf(u) / half_w
-			var radial := 1.0 - smoothstep(0.10, 1.0, rx)
-			var alpha := clampf(radial * tail * tip, 0.0, 1.0)
-			img.set_pixel(x, y, Color(1.0, 1.0, 1.0, pow(alpha, 1.15)))
+			var radial := 1.0 - smoothstep(0.05, 1.0, rx)
+			var core := 1.0 - smoothstep(0.0, 0.45, rx)
+			var alpha := clampf((radial * 0.65 + core * 0.55) * tail * tip, 0.0, 1.0)
+			img.set_pixel(x, y, Color(1.0, 1.0, 1.0, pow(alpha, 1.25)))
 	return ImageTexture.create_from_image(img)
 
+func _rain_splash_texture() -> ImageTexture:
+	var sz := 32
+	var img := Image.create_empty(sz, sz, false, Image.FORMAT_RGBA8)
+	for y in range(sz):
+		for x in range(sz):
+			var d := Vector2(x - 15.5, y - 15.5).length() / 15.5
+			var ring := exp(-pow((d - 0.66) / 0.16, 2.0))
+			var center_drop := exp(-pow(d / 0.24, 2.0)) * 0.55
+			var a := clampf((ring * 0.90 + center_drop) * (1.0 - smoothstep(0.82, 1.0, d)), 0.0, 1.0)
+			img.set_pixel(x, y, Color(0.88, 0.94, 1.0, a))
+	return ImageTexture.create_from_image(img)
+
+func _init_rain_splashes() -> void:
+	var splash_tex := _rain_splash_texture()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1.0, 1.0)
+	for _i in range(48):
+		var mi := MeshInstance3D.new()
+		mi.mesh = quad
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.rotation.x = -PI * 0.5
+		var mat := StandardMaterial3D.new()
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.albedo_texture = splash_tex
+		mat.albedo_color = Color(0.82, 0.90, 1.0, 0.0)
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mi.material_override = mat
+		mi.visible = false
+		add_child(mi)
+		_rain_splashes.append({"mesh": mi, "mat": mat, "t": 0.0, "max_t": 0.22, "max_s": 0.28})
+
+func _update_rain_splashes(delta: float, cam: Camera3D, outside_weather: bool) -> void:
+	if _rain_splashes.is_empty():
+		return
+	for entry in _rain_splashes:
+		var t: float = float(entry.t)
+		if t <= 0.0:
+			continue
+		t = maxf(0.0, t - delta)
+		entry.t = t
+		var mi: MeshInstance3D = entry.mesh
+		if t <= 0.0:
+			mi.visible = false
+			continue
+		var frac := 1.0 - t / maxf(0.001, float(entry.max_t))
+		var s := lerpf(0.06, float(entry.max_s), smoothstep(0.0, 0.85, frac))
+		mi.scale = Vector3(s, s, s)
+		var mat: StandardMaterial3D = entry.mat
+		mat.albedo_color.a = (1.0 - frac) * lerpf(0.42, 0.68, storm_intensity)
+	if not outside_weather or cam == null or not is_inside_tree():
+		return
+	var rate := lerpf(42.0, 145.0, storm_intensity)
+	_rain_splash_acc += delta * rate
+	var spawn_count := mini(int(_rain_splash_acc), 5)
+	_rain_splash_acc -= float(spawn_count)
+	var space := get_world_3d().direct_space_state
+	var anchor := cam.global_position
+	for _i in range(spawn_count):
+		var ang := _storm_rng.randf() * TAU
+		var r := _storm_rng.randf_range(1.6, 13.5)
+		var sx := anchor.x + cos(ang) * r
+		var sz := anchor.z + sin(ang) * r
+		var base_y := surface_height(sx, sz)
+		if _is_inside_bunker(Vector3(sx, base_y + 0.5, sz)):
+			continue
+		var hit_y := base_y
+		var hit_normal := Vector3.UP
+		if space != null:
+			var q := PhysicsRayQueryParameters3D.create(Vector3(sx, anchor.y + 8.0, sz), Vector3(sx, base_y - 0.5, sz), Layers.SOLID | Layers.VEHICLE)
+			var hit := space.intersect_ray(q)
+			if not hit.is_empty():
+				hit_y = hit.position.y
+				hit_normal = hit.normal
+				if _is_inside_bunker(hit.position + Vector3.UP * 0.2):
+					continue
+		if hit_normal.y < 0.65:
+			continue
+		var entry: Dictionary = _rain_splashes[_rain_splash_cursor]
+		_rain_splash_cursor = (_rain_splash_cursor + 1) % _rain_splashes.size()
+		var mi: MeshInstance3D = entry.mesh
+		mi.global_position = Vector3(sx, hit_y + 0.022, sz)
+		mi.basis = Basis(Quaternion(Vector3.UP, hit_normal)).rotated(hit_normal, _storm_rng.randf() * TAU) * Basis(Vector3.RIGHT, -PI * 0.5)
+		var dur := _storm_rng.randf_range(0.17, 0.26)
+		entry.t = dur
+		entry.max_t = dur
+		entry.max_s = _storm_rng.randf_range(0.18, 0.34) * lerpf(0.85, 1.35, storm_intensity)
+		mi.scale = Vector3.ONE * 0.06
+		mi.visible = true
+
 func _rain_sample() -> AudioStreamWAV:
-	const SAMPLE_RATE := 16000
-	var count := SAMPLE_RATE * 2
+	const SAMPLE_RATE := 22050
+	var count := SAMPLE_RATE * 4
 	var bytes := PackedByteArray()
 	bytes.resize(count * 2)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 77
-	var smooth := 0.0
+	var low := 0.0
+	var mid := 0.0
+	var drop_env := 0.0
+	var drop_phase := 0.0
+	var drop_freq := 1400.0
 	for i in range(count):
+		var t := float(i) / float(SAMPLE_RATE)
 		var n := rng.randf_range(-1.0, 1.0)
-		smooth = lerpf(smooth, n, 0.18)
-		var drizzle := smooth * 0.55 + (n - smooth) * 0.15
-		bytes.encode_s16(i * 2, int(clampf(drizzle, -1.0, 1.0) * 18000.0))
+		low = lerpf(low, n, 0.08)
+		mid = lerpf(mid, n, 0.28)
+		var ambient := low * 0.42 + (mid - low) * 0.38 + (n - mid) * 0.14
+		# Individual water-droplet patters on foliage and wet ground.
+		if rng.randf() < 0.0085:
+			drop_env = rng.randf_range(0.28, 0.72)
+			drop_freq = rng.randf_range(750.0, 2900.0)
+			drop_phase = 0.0
+		drop_phase += TAU * drop_freq / float(SAMPLE_RATE)
+		drop_env *= 0.962
+		var droplet := sin(drop_phase) * drop_env * 0.32
+		var swell := 0.88 + 0.12 * sin(TAU * 0.5 * t)
+		var sig := (ambient + droplet) * swell
+		bytes.encode_s16(i * 2, int(clampf(sig, -1.0, 1.0) * 19500.0))
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	stream.mix_rate = SAMPLE_RATE
+	stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	stream.loop_end = count
+	stream.data = bytes
+	return stream
+
+func _storm_wind_sample() -> AudioStreamWAV:
+	const SAMPLE_RATE := 22050
+	var count := SAMPLE_RATE * 4
+	var bytes := PackedByteArray()
+	bytes.resize(count * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 313
+	var lp := 0.0
+	var bp := 0.0
+	var n_smooth := 0.0
+	for i in range(count):
+		var t := float(i) / float(SAMPLE_RATE)
+		var n := rng.randf_range(-1.0, 1.0)
+		n_smooth = lerpf(n_smooth, n, 0.18)
+		var gust := 0.55 + 0.45 * sin(TAU * 0.25 * t) * cos(TAU * 0.5 * t + 0.7)
+		var fc := lerpf(210.0, 520.0, gust)
+		var c := 2.0 * sin(PI * fc / float(SAMPLE_RATE))
+		lp += c * bp
+		bp += c * (n_smooth - lp - 0.16 * bp)
+		var sig := (bp * 1.45 + n_smooth * 0.18) * (0.65 + 0.35 * gust)
+		bytes.encode_s16(i * 2, int(clampf(sig, -1.0, 1.0) * 21000.0))
 	var stream := AudioStreamWAV.new()
 	stream.format = AudioStreamWAV.FORMAT_16_BITS
 	stream.mix_rate = SAMPLE_RATE
@@ -2612,21 +3603,21 @@ func _spawn_utility_pole(spec: Dictionary, parent: Node3D, spark_mat: Material) 
 
 	var tilt_vec: Vector2 = spec.get("tilt", Vector2.ZERO)
 	if snapped:
-		cylinder(Vector3(0, 1.55, 0), 0.19, 3.1, material.trunk, pole, 0.16)
+		cylinder(Vector3(0, 1.55, 0), 0.19, 3.1, material.concrete, pole, 0.16)
 		var fallen := Node3D.new()
 		fallen.position = Vector3(1.6, 0.22, 0.9)
 		fallen.rotation = Vector3(0.06, 0.42, PI * 0.48)
 		pole.add_child(fallen)
-		cylinder(Vector3(0, 1.8, 0), 0.15, 3.6, material.trunk, fallen, 0.12)
-		box(Vector3(0, 3.4, 0), Vector3(2.2, 0.12, 0.14), material.wood, fallen)
+		cylinder(Vector3(0, 1.8, 0), 0.15, 3.6, material.concrete, fallen, 0.12)
+		box(Vector3(0, 3.4, 0), Vector3(2.2, 0.12, 0.14), material.teak, fallen)
 		return _pole_insulator_points(base + Vector3(1.6, 0.22, 0.9), yaw + 0.42, 0.35)
 
 	var pivot := Node3D.new()
 	pivot.rotation = Vector3(tilt_vec.x, 0.0, tilt_vec.y)
 	pole.add_child(pivot)
 	var height := 7.2
-	cylinder(Vector3(0, height * 0.5, 0), 0.19, height, material.trunk, pivot, 0.13)
-	box(Vector3(0, height - 0.35, 0), Vector3(2.25, 0.13, 0.14), material.wood, pivot)
+	cylinder(Vector3(0, height * 0.5, 0), 0.19, height, material.concrete, pivot, 0.13)
+	box(Vector3(0, height - 0.35, 0), Vector3(2.25, 0.13, 0.14), material.teak, pivot)
 	for side in [-1.0, 1.0]:
 		var brace := box(Vector3(side * 0.36, height - 0.58, 0), Vector3(0.75, 0.04, 0.04), material.steel, pivot)
 		brace.rotation.z = side * 0.65
@@ -2739,12 +3730,13 @@ func _build_random_objects() -> void:
 	cp.position = cp_base
 	cp.rotation.y = 0.25
 	props.add_child(cp)
-	box(Vector3(0, 1.45, -1.1), Vector3(3.2, 2.9, 0.18), material.wood, cp, true)
+	box(Vector3(0, 0.55, -1.1), Vector3(3.2, 1.1, 0.20), material.laterite, cp, true)
+	box(Vector3(0, 2.0, -1.1), Vector3(3.2, 1.8, 0.18), material.lime_plaster, cp, true)
 	for sx in [-1.5, 1.5]:
-		box(Vector3(sx, 1.45, 0.0), Vector3(0.18, 2.9, 2.2), material.wood, cp, true)
-	var cp_roof := box(Vector3(0, 2.98, 0.05), Vector3(3.6, 0.14, 2.6), material.rust, cp, true)
-	cp_roof.rotation.x = 0.12
-	box(Vector3(-0.6, 0.45, -0.35), Vector3(1.1, 0.85, 0.7), material.wood, cp, true)
+		box(Vector3(sx, 0.55, 0.0), Vector3(0.20, 1.1, 2.2), material.laterite, cp, true)
+		box(Vector3(sx, 2.0, 0.0), Vector3(0.18, 1.8, 2.2), material.lime_plaster, cp, true)
+	KERALA.build_mangalore_gable_roof(self, cp, Vector3(0, 2.90, 0.0), 3.4, 2.3, 0.92, 0.45, false, true, true)
+	box(Vector3(-0.6, 0.45, -0.35), Vector3(1.1, 0.85, 0.7), material.teak, cp, true)
 	cylinder(Vector3(2.1, 0.46, 0.4), 0.29, 0.92, material.rust, cp)
 	_sign("CHECKPOINT 07", Vector3(0.0, 2.52, 1.18), 0.0, 20, cp)
 	_cache_displays[&"checkpoint_cache"] = _ammo_carton(cp_base + Vector3(0.55, 0.12, 0.35))
@@ -2801,6 +3793,8 @@ func _build_random_objects() -> void:
 		var at := Vector2(rng.randf_range(-375.0, 375.0), rng.randf_range(-555.0, 72.0))
 		if absf(at.x) < 17.5 and at.y > -29.0 and at.y < 11.0:
 			continue
+		if _inside_neighbor_outpost(at, 2.5):
+			continue
 		if SOIL_TERRAIN.road_distance(at) < 3.6:
 			continue
 		var y := surface_height(at.x, at.y)
@@ -2824,6 +3818,70 @@ func _build_random_objects() -> void:
 			stump.visibility_range_end = 110.0
 			box(Vector3(at.x, y + 0.32, at.y), Vector3(0.52, 0.64, 0.52), material.trunk, props, true).hide()
 
+func _place_landmark_asset(parent: Node3D, asset: PackedScene, at: Vector2, yaw: float, vis_end: float, col_size: Vector3, y_offset := -0.04, col_radius := 0.0) -> Node3D:
+	var body := StaticBody3D.new()
+	body.collision_layer = Layers.WORLD
+	body.collision_mask = 0
+	body.position = Vector3(at.x, surface_height(at.x, at.y) + y_offset, at.y)
+	body.rotation.y = yaw
+	var vis := asset.instantiate() as Node3D
+	for m in vis.find_children("*", "MeshInstance3D", true, false):
+		(m as MeshInstance3D).visibility_range_end = vis_end
+	body.add_child(vis)
+	var col := CollisionShape3D.new()
+	if col_radius > 0.0:
+		var cap := CapsuleShape3D.new()
+		cap.radius = col_radius
+		cap.height = col_size.y
+		col.shape = cap
+		col.position.y = col_size.y * 0.5
+	else:
+		var bx := BoxShape3D.new()
+		bx.size = col_size
+		col.shape = bx
+		col.position.y = col_size.y * 0.5
+	body.add_child(col)
+	parent.add_child(body)
+	return body
+
+func _build_village_landmarks() -> void:
+	var root := Node3D.new()
+	root.name = "VillageLandmarks"
+	add_child(root)
+
+	# Elevated Kerala thatched stilt huts overlooking the paddy approaches & forest trails
+	for hut in [
+		{"pos": Vector2(28.0, -34.0), "yaw": -1.26},
+		{"pos": Vector2(-38.0, -48.0), "yaw": 2.05},
+		{"pos": Vector2(142.0, -96.0), "yaw": 0.0},
+	]:
+		var hnode := _place_landmark_asset(root, STILT_HUT_SCENE, hut.pos, hut.yaw, 165.0, Vector3(4.3, 4.4, 5.4), -0.18)
+		light(hnode.position + Vector3(0.0, 2.35, 0.0), Color("#ffb96c"), 0.85, 8.5)
+
+	# Rustic wooden harvest stalls near the homestead gate and rural crossroads
+	for stall in [
+		{"pos": Vector2(6.8, -35.2), "yaw": -1.39},
+		{"pos": Vector2(-15.2, -55.0), "yaw": 2.62},
+		{"pos": Vector2(-62.0, -56.0), "yaw": 3.14},
+	]:
+		_place_landmark_asset(root, HARVEST_STALL_SCENE, stall.pos, stall.yaw, 130.0, Vector3(2.68, 2.48, 1.96), -0.05)
+
+	# Parked tactical military recon jeeps at checkpoints and outer defense relays
+	for jeep in [
+		{"pos": Vector2(-13.8, -60.5), "yaw": -0.35},
+		{"pos": Vector2(-23.5, -327.0), "yaw": 0.40},
+		{"pos": Vector2(-222.0, -72.0), "yaw": 1.65},
+		{"pos": Vector2(226.5, -84.0), "yaw": -1.25},
+	]:
+		_place_landmark_asset(root, RECON_JEEP_SCENE, jeep.pos, jeep.yaw, 145.0, Vector3(1.98, 1.50, 3.62), -0.04)
+
+	# Villagers near the trail huts
+	for npc in [
+		{"scene": VILLAGE_ELDER_SCENE, "pos": Vector2(25.2, -31.8), "yaw": -1.26, "h": 1.72},
+		{"scene": VILLAGE_GENTLEMAN_SCENE, "pos": Vector2(-35.4, -45.8), "yaw": 2.05, "h": 1.74},
+	]:
+		_place_landmark_asset(root, npc.scene, npc.pos, npc.yaw, 100.0, Vector3(0.56, npc.h, 0.56), -0.02, 0.28)
+
 func _build_wildlife() -> void:
 	var holder := Node3D.new()
 	holder.name = "BlackpineWildlife"
@@ -2843,7 +3901,7 @@ func _build_wildlife() -> void:
 		{"species": "stag", "pos": Vector2(-78.0, -118.0)},
 		{"species": "stray", "pos": Vector2(-14.0, -78.0)},
 		{"species": "raccoon", "pos": Vector2(18.0, -124.0)},
-		{"species": "deer", "pos": Vector2(82.0, -34.0)},
+		{"species": "deer", "pos": Vector2(82.0, -16.0)},
 		{"species": "wolf", "pos": Vector2(56.0, -148.0)},
 		{"species": "stray", "pos": Vector2(-84.0, -28.0)},
 		{"species": "stag", "pos": Vector2(-26.0, -152.0)},
@@ -2959,22 +4017,22 @@ func _build_sanctuary_pen() -> void:
 	add_child(pen)
 	var center := Vector2(-6.0, -16.0)
 	var gy := surface_height(center.x, center.y)
-	# Cozy low timber fence enclosure (leaves open entry facing east toward the hatch)
+	# Traditional Kerala teakwood & bamboo rail enclosure with laterite curb and brass Uruli care bowl
 	for z_off: float in [-2.2, 2.2]:
 		for x_off: float in [-2.0, 0.0]:
 			var px: float = center.x + x_off
 			var pz: float = center.y + z_off
 			var py: float = surface_height(px, pz)
-			box(Vector3(px, py + 0.42, pz), Vector3(0.10, 0.84, 0.10), material.wood, pen)
+			box(Vector3(px, py + 0.42, pz), Vector3(0.11, 0.84, 0.11), material.teak, pen)
 		var rail_y: float = surface_height(center.x - 1.0, center.y + z_off)
-		box(Vector3(center.x - 1.0, rail_y + 0.58, center.y + z_off), Vector3(2.2, 0.08, 0.08), material.wood, pen)
-		box(Vector3(center.x - 1.0, rail_y + 0.28, center.y + z_off), Vector3(2.2, 0.08, 0.08), material.wood, pen)
+		box(Vector3(center.x - 1.0, rail_y + 0.58, center.y + z_off), Vector3(2.2, 0.08, 0.08), material.teak, pen)
+		box(Vector3(center.x - 1.0, rail_y + 0.28, center.y + z_off), Vector3(2.2, 0.08, 0.08), material.teak, pen)
 	var west_y := surface_height(center.x - 2.2, center.y)
-	box(Vector3(center.x - 2.2, west_y + 0.58, center.y), Vector3(0.08, 0.08, 4.4), material.wood, pen)
-	box(Vector3(center.x - 2.2, west_y + 0.28, center.y), Vector3(0.08, 0.08, 4.4), material.wood, pen)
-	# Bedding straw patch & water/care bowl
+	box(Vector3(center.x - 2.2, west_y + 0.58, center.y), Vector3(0.08, 0.08, 4.4), material.teak, pen)
+	box(Vector3(center.x - 2.2, west_y + 0.28, center.y), Vector3(0.08, 0.08, 4.4), material.teak, pen)
+	# Woven coir mat bedding & traditional Uruli water bowl
 	box(Vector3(center.x - 0.9, gy + 0.03, center.y - 0.5), Vector3(2.4, 0.06, 2.6), material.tan, pen)
-	cylinder(Vector3(center.x + 0.2, gy + 0.12, center.y + 0.5), 0.34, 0.20, material.blue, pen)
+	KERALA.build_uruli(self, pen, Vector3(center.x + 0.2, gy + 0.02, center.y + 0.5), 0.36)
 	_lamp(Vector3(center.x - 2.0, gy + 1.45, center.y + 2.0), Color("#ffd28e"), 6.2, 0.0, pen)
 
 func _build_rescue_animals() -> void:
@@ -3008,7 +4066,7 @@ func _build_clues() -> void:
 	holder.name = "DetectiveClues"
 	add_child(holder)
 	var specs := [
-		{"id": "radio_tape", "pos": Vector3(11.3, 0.96, -4.85), "uv": false, "color": Color("#e8b86b")},
+		{"id": "radio_tape", "pos": Vector3(11.3, 1.01, -4.95), "uv": false, "color": Color("#e8b86b")},
 		{"id": "uv_manifest", "pos": Vector3(-10.6, surface_height(-10.6, -23.5) + 0.25, -23.5), "uv": true, "color": Color("#8b6cff")},
 		{"id": "checkpoint_log", "pos": Vector3(-10.1, surface_height(-10.1, -59.8) + 0.92, -59.8), "uv": false, "color": Color("#e8b86b")},
 		{"id": "relay_sample", "pos": Vector3(-18.0, surface_height(-18.0, -326.0) + 1.05, -326.0), "uv": false, "color": Color("#6ee0cc")},
@@ -3098,3 +4156,194 @@ func is_in_cover(at: Vector3) -> bool:
 		if p2.distance_squared_to(s) < 6.25:
 			return true
 	return false
+
+func _inside_neighbor_outpost(pt: Vector2, margin := 0.0) -> bool:
+	for site: Vector2 in [SOIL_TERRAIN.LARA_SITE, SOIL_TERRAIN.MAYA_SITE]:
+		if absf(pt.x - site.x) < 11.5 + margin and absf(pt.y - site.y) < 11.5 + margin:
+			return true
+	return false
+
+func _build_neighbor_outposts() -> void:
+	outposts.clear()
+	outposts.append(SURVIVOR_OUTPOST.build_outpost(self, {
+		"node_name": "Shelter09_Lara",
+		"title": "Shelter 09 (West Ridge)",
+		"owner": "Lara Croft",
+		"center": SOIL_TERRAIN.LARA_SITE,
+		"variant": "tactical",
+		"gate_side": "east",
+		"gate_z_off": -4.0,
+	}))
+	outposts.append(SURVIVOR_OUTPOST.build_outpost(self, {
+		"node_name": "Shelter11_Maya",
+		"title": "Shelter 11 (East Pine)",
+		"owner": "Maya",
+		"center": SOIL_TERRAIN.MAYA_SITE,
+		"variant": "homestead",
+		"gate_side": "west",
+		"gate_z_off": -3.5,
+	}))
+
+func _step_outpost_gates(delta: float) -> void:
+	if outposts.is_empty():
+		return
+	var pedestrians: Array[Vector3] = []
+	var vehicles: Array[Node3D] = []
+	var session := get_parent()
+	if session != null:
+		var eli := session.get("eli") as Node3D
+		if is_instance_valid(eli) and not bool(session.call("driving")) and not bool(session.call("riding_copilot")):
+			pedestrians.append(eli.global_position)
+		var dog := session.get("dog") as Node3D
+		if is_instance_valid(dog) and not bool(dog.get("dead")) and not bool(dog.get("riding")):
+			pedestrians.append(dog.global_position)
+		var car := session.get("cruiser") as Node3D
+		if is_instance_valid(car):
+			vehicles.append(car)
+		var ncars: Variant = session.get("neighbor_cruisers")
+		if ncars is Array:
+			for ncar in ncars:
+				if is_instance_valid(ncar):
+					vehicles.append(ncar as Node3D)
+		var neighbors: Variant = session.get("survivor_neighbors")
+		if neighbors is Array:
+			for n in neighbors:
+				if is_instance_valid(n) and int(n.get("state")) != 2:
+					pedestrians.append((n as Node3D).global_position)
+
+	for op in outposts:
+		var gate_body: AnimatableBody3D = op.get("gate_body")
+		if not is_instance_valid(gate_body):
+			continue
+		var gate_world: Vector3 = op.get("gate_world", Vector3.ZERO)
+		var gate_dir := 1.0 if str(op.get("gate_side", "east")) == "east" else -1.0
+		var should_open := false
+		for pos in pedestrians:
+			if Vector2(pos.x - gate_world.x, pos.z - gate_world.z).length() < 3.6:
+				should_open = true
+				break
+		if not should_open:
+			for v in vehicles:
+				var vpos := v.global_position
+				if absf(vpos.z - gate_world.z) > 4.8:
+					continue
+				var signed_outward := (vpos.x - gate_world.x) * gate_dir
+				if absf(signed_outward) < 2.6:
+					# Never close the gate while a vehicle is straddling the doorway.
+					should_open = true
+					break
+				if not bool(v.get("occupied")):
+					continue
+				var v_vel: Vector3 = v.get("linear_velocity") if v.get("linear_velocity") is Vector3 else Vector3.ZERO
+				var outward_vx := v_vel.x * gate_dir
+				var moving_out: bool = outward_vx > 0.25 or (signed_outward < -2.4 and signed_outward > -9.0 and absf(outward_vx) < 0.25 and bool(v.get("ai_controlled")))
+				var moving_in := outward_vx < -0.25
+				if moving_out and signed_outward > -9.2 and signed_outward < 5.2:
+					should_open = true
+					break
+				elif moving_in and signed_outward > -3.4 and signed_outward < 13.5:
+					should_open = true
+					break
+		var goal: Vector3 = op.gate_open_local if should_open else op.gate_closed_local
+		gate_body.position = gate_body.position.move_toward(goal, delta * 6.5)
+
+func _build_watchtower_mg(tower: Node3D, half: float) -> void:
+	_mg_base_pos = Vector3(WATCHTOWER.x, tower_deck_y + 0.80, WATCHTOWER.y - half + 0.16)
+	_mg_root = Node3D.new()
+	_mg_root.name = "WatchtowerMG"
+	_mg_root.position = _mg_base_pos
+	tower.add_child(_mg_root)
+
+	_mg_yaw_pivot = Node3D.new()
+	_mg_yaw_pivot.name = "MGYaw"
+	_mg_yaw_pivot.position = Vector3(0.0, 0.24, 0.0)
+	_mg_root.add_child(_mg_yaw_pivot)
+
+	_mg_pitch_pivot = Node3D.new()
+	_mg_pitch_pivot.name = "MGPitch"
+	_mg_yaw_pivot.add_child(_mg_pitch_pivot)
+
+	_mg_barrel_slide = Node3D.new()
+	_mg_barrel_slide.name = "MGRecoilGroup"
+	_mg_pitch_pivot.add_child(_mg_barrel_slide)
+
+	var mg_scene := HEAVY_MG_MODEL.instantiate() as Node3D
+	if mg_scene != null:
+		var tripod := mg_scene.find_child("MGTripod", true, false) as Node3D
+		if tripod != null:
+			tripod.get_parent().remove_child(tripod)
+			tripod.owner = null
+			_mg_root.add_child(tripod)
+		var cradle := mg_scene.find_child("MGCradle", true, false) as Node3D
+		if cradle != null:
+			cradle.get_parent().remove_child(cradle)
+			cradle.owner = null
+			_mg_pitch_pivot.add_child(cradle)
+		var recoil_mesh := mg_scene.find_child("MGRecoil", true, false) as Node3D
+		if recoil_mesh != null:
+			recoil_mesh.get_parent().remove_child(recoil_mesh)
+			recoil_mesh.owner = null
+			_mg_barrel_slide.add_child(recoil_mesh)
+		mg_scene.free()
+
+	_mg_muzzle = Marker3D.new()
+	_mg_muzzle.position = Vector3(0.0, 0.03, -1.11)
+	_mg_barrel_slide.add_child(_mg_muzzle)
+
+	_mg_flash = OmniLight3D.new()
+	_mg_flash.position = Vector3(0.0, 0.03, -1.16)
+	_mg_flash.light_color = Color("#ffbe6b")
+	_mg_flash.light_energy = 4.2
+	_mg_flash.omni_range = 9.0
+	_mg_flash.visible = false
+	_mg_barrel_slide.add_child(_mg_flash)
+
+	_mg_cam_anchor = Marker3D.new()
+	_mg_cam_anchor.position = Vector3(0.0, 0.255, 0.56)
+	_mg_pitch_pivot.add_child(_mg_cam_anchor)
+
+	# Giant stacked MG Ammo Belt Dump on the watchtower deck right beside the gun!
+	_mg_ammo_dump = Node3D.new()
+	_mg_ammo_dump.name = "WatchtowerMGAmmoDump"
+	_mg_ammo_dump.position = Vector3(WATCHTOWER.x - 0.88, tower_deck_y + 0.02, WATCHTOWER.y - half + 0.56)
+	tower.add_child(_mg_ammo_dump)
+	var can_mat: Material = material.olive_canvas
+	for row in range(2):
+		for col in range(3):
+			var can := box(Vector3(-0.22 + col * 0.24, 0.12 + row * 0.24, -0.10 + (col % 2) * 0.18), Vector3(0.21, 0.22, 0.34), can_mat, _mg_ammo_dump, row == 0)
+			can.rotation.y = 0.12 * float(col - 1)
+			box(Vector3(-0.22 + col * 0.24, 0.235 + row * 0.24, -0.10 + (col % 2) * 0.18), Vector3(0.14, 0.015, 0.24), material.amber, _mg_ammo_dump)
+	# Draped brass belt on top of the cans
+	box(Vector3(0.18, 0.49, 0.02), Vector3(0.38, 0.03, 0.12), material.amber, _mg_ammo_dump)
+
+func set_mg_pose(yaw: float, pitch: float, recoil: float) -> void:
+	if _mg_yaw_pivot != null:
+		_mg_yaw_pivot.rotation.y = yaw
+	if _mg_pitch_pivot != null:
+		_mg_pitch_pivot.rotation.x = pitch
+	if _mg_barrel_slide != null:
+		_mg_barrel_slide.position.z = recoil * 0.075
+
+func trigger_mg_flash() -> void:
+	_mg_flash_timer = 0.045
+	if _mg_flash != null:
+		_mg_flash.visible = true
+
+func _update_mg_fx(delta: float) -> void:
+	if _mg_flash_timer > 0.0:
+		_mg_flash_timer = maxf(0.0, _mg_flash_timer - delta)
+		if _mg_flash_timer <= 0.0 and _mg_flash != null:
+			_mg_flash.visible = false
+
+func mg_muzzle_position() -> Vector3:
+	return _mg_muzzle.global_position if is_instance_valid(_mg_muzzle) else _mg_base_pos
+
+func mg_camera_transform() -> Transform3D:
+	return _mg_cam_anchor.global_transform if is_instance_valid(_mg_cam_anchor) else Transform3D(Basis.IDENTITY, _mg_base_pos)
+
+func mg_operator_pos() -> Vector3:
+	if is_instance_valid(_mg_yaw_pivot):
+		var back := _mg_yaw_pivot.global_basis.z * 0.68
+		back.y = 0.0
+		return Vector3(_mg_base_pos.x + back.x, tower_deck_y + 0.05, _mg_base_pos.z + back.z)
+	return Vector3(WATCHTOWER.x, tower_deck_y + 0.05, WATCHTOWER.y)

@@ -8,6 +8,7 @@ extends Resource
 @export var uses_revolver_model := false
 @export var uses_sniper_model := false
 @export var uses_crossbow_model := false
+@export var uses_flamethrower_model := false
 @export var quiet := false
 @export var zoom_fov := 0.0
 @export var zoom_levels: PackedFloat32Array = PackedFloat32Array()

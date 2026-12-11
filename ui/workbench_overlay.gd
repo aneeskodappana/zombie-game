@@ -113,8 +113,8 @@ func _refresh() -> void:
 func _build_workbench() -> void:
 	var inv = session.investigation
 	_title_lbl.text = "SHELTER 07 WORKBENCH & UPGRADES"
-	_sub_lbl.text = "Salvage: %d   ·   Decoys: %d   ·   Crossbow Bolts: %d   ·   Feed: %d   ·   Meals: %d" % [
-		inv.salvage, session.decoys, session.weapon_reserve(3), session.rules.feed, session.rules.meals
+	_sub_lbl.text = "Salvage: %d   ·   Decoys: %d   ·   Bolts: %d   ·   Fuel: %d   ·   Feed: %d   ·   Meals: %d" % [
+		inv.salvage, session.decoys, session.weapon_reserve(3), session.weapon_reserve(4), session.rules.feed, session.rules.meals
 	]
 	var crafter_bonus: bool = session.roster.ally_contacted and session.roster.ally_role == "Crafter"
 
@@ -141,6 +141,19 @@ func _build_workbench() -> void:
 			var gained := 8 if crafter_bonus else 6
 			session.add_weapon_reserve(3, gained)
 			_msg_lbl.text = "Fletched %d Crossbow Bolts." % gained
+			_refresh()
+	)
+
+	_add_action_row(
+		"Refine Flamethrower Fuel (+%d)" % (140 if crafter_bonus else 100),
+		"Pressurized fuel canisters for the Flamethrower (Slot 5).",
+		"6 Salvage",
+		inv.salvage < 6,
+		func() -> void:
+			inv.salvage -= 6
+			var gained := 140 if crafter_bonus else 100
+			session.add_weapon_reserve(4, gained)
+			_msg_lbl.text = "Refined +%d Flamethrower Fuel." % gained
 			_refresh()
 	)
 

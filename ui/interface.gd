@@ -220,6 +220,12 @@ class Overlay extends Control:
 			draw_rect(Rect2(Vector2.ZERO, size), Color(0.62, 0.10, 0.063, session.eli.hurt * 0.68))
 		if session.photo_flash > 0.0:
 			draw_rect(Rect2(Vector2.ZERO, size), Color(0.95, 0.96, 1.0, session.photo_flash * 0.42))
+		if session.cine_flash > 0.0:
+			draw_rect(Rect2(Vector2.ZERO, size), Color(0.92, 0.24, 0.14, session.cine_flash * 0.18))
+		if session.cine_letterbox > 0.01:
+			var bar_h: float = h * 0.11 * float(session.cine_letterbox)
+			draw_rect(Rect2(0.0, 0.0, w, bar_h), Color(0.02, 0.02, 0.02, 0.96))
+			draw_rect(Rect2(0.0, h - bar_h, w, bar_h), Color(0.02, 0.02, 0.02, 0.96))
 		if session.guide:
 			_draw_cutaway(w, h)
 			return
@@ -227,9 +233,9 @@ class Overlay extends Control:
 			return
 
 		var center := size * 0.5
-		var recoil_gap: float = session.eli.kick * 8.0
-		if not session.driving():
-			var scope_alpha: float = session.eli.scope_blend
+		var recoil_gap: float = (session.mg_recoil * 6.0 if session.manning_mg else session.eli.kick * 8.0)
+		if not session.driving() and not session.riding_copilot() and not session.cine_active:
+			var scope_alpha: float = 0.0 if session.manning_mg else session.eli.scope_blend
 			if scope_alpha > 0.02:
 				_draw_scope(w, h, center, scope_alpha)
 			var cross_alpha := 0.70 * (1.0 - scope_alpha * 0.75)
@@ -303,11 +309,18 @@ class Overlay extends Control:
 		var card_w := 284.0
 		var card_rect := Rect2(w - card_w - 18, h - 108, card_w, 60)
 		_panel(card_rect)
-		var w_title: String = str(session.weapon_name()) if session.eli.equipped else "UNARMED"
-		var ammo_str := "RELOADING..." if rules.reloading > 0 else ("%d / %d" % [rules.loaded, rules.reserve] if session.eli.equipped else "Locker")
-		var view_tag := "COCKPIT" if (session.driving() and session.cruiser.cockpit_camera.current) else ("1ST PERSON" if session.eli.first_person else "3RD PERSON")
-		_write(Vector2(card_rect.position.x + 12, card_rect.position.y + 20), "[%d] %s   ·   %s" % [session.weapon_slot + 1, w_title, view_tag], 12, AMBER)
-		_write(Vector2(card_rect.position.x + 12, card_rect.position.y + 39), "AMMO %s   ·   DECOYS %d [Q]" % [ammo_str, session.decoys], 12, INK)
+		var w_title: String = "HEAVY MACHINE GUN" if session.manning_mg else (str(session.weapon_name()) if session.eli.equipped else "UNARMED")
+		var ammo_str := ""
+		if session.manning_mg:
+			ammo_str = "RELOADING..." if session.mg_reloading > 0.0 else ("%d / %d" % [session.mg_loaded, session.mg_reserve])
+		else:
+			ammo_str = "RELOADING..." if rules.reloading > 0 else ("%d / %d" % [rules.loaded, rules.reserve] if session.eli.equipped else "Locker")
+		var view_tag := "MOUNTED MG" if session.manning_mg else ("CO-PASSENGER" if session.riding_copilot() else ("COCKPIT" if (session.driving() and session.cruiser.cockpit_camera.current) else ("1ST PERSON" if session.eli.first_person else "3RD PERSON")))
+		var slot_tag := "MG" if session.manning_mg else str(session.weapon_slot + 1)
+		_write(Vector2(card_rect.position.x + 12, card_rect.position.y + 20), "[%s] %s   ·   %s" % [slot_tag, w_title, view_tag], 12, AMBER)
+		var is_flame: bool = not session.manning_mg and session.eli.equipped and session.current_weapon().uses_flamethrower_model
+		var ammo_lbl := "FUEL" if is_flame else "AMMO"
+		_write(Vector2(card_rect.position.x + 12, card_rect.position.y + 39), "%s %s   ·   DECOYS %d [Q]" % [ammo_lbl, ammo_str, session.decoys], 12, INK)
 		_write(Vector2(card_rect.position.x + 12, card_rect.position.y + 53), "MEALS %d   ·   FEED %d   ·   SALVAGE %d" % [rules.meals, rules.feed, inv.salvage if inv != null else 0], 10, MUTED)
 
 		# Prompts & Story Notices
@@ -319,7 +332,7 @@ class Overlay extends Control:
 
 		# Compact PC Control Legend
 		_panel(Rect2(16, h - 40, w - 32, 26))
-		_write(Vector2(28, h - 23), "WASD Move · C Sneak · 1-4 Guns · Q Decoy · F Torch · U UV · P Photo · B Ally · M Mute · F5/F9 Save/Load · J Journal · F12 Face · Esc Menu", 11, MUTED)
+		_write(Vector2(28, h - 23), "WASD Move · C Sneak · 1-5 Weapons · Q Decoy · F Torch · U UV · P Photo · B Ally · M Mute · F5/F9 Save/Load · J Journal · F12 Face · Esc Menu", 11, MUTED)
 
 	func _stat(x: float, title: String, value: String, ratio: float, color: Color, gap: float) -> void:
 		_write(Vector2(x, 34), title, 10, MUTED)
@@ -486,6 +499,22 @@ class MinimapView extends Control:
 				var gate_col := Color("#83c987") if data.get("gate_open", false) else AMBER
 				draw_line(_to_map(Vector2(-gw, fz), origin_xz, scale_px, right, fwd), _to_map(Vector2(gw, fz), origin_xz, scale_px, right, fwd), gate_col, 2.0)
 
+			# Neighbor survivor compounds
+			for op in data.get("outposts", []):
+				var oc: Vector2 = op.center
+				var ohw: float = float(op.half_w)
+				var ohd: float = float(op.half_d)
+				var op_poly := PackedVector2Array([
+					_to_map(oc + Vector2(-ohw, -ohd), origin_xz, scale_px, right, fwd),
+					_to_map(oc + Vector2(ohw, -ohd), origin_xz, scale_px, right, fwd),
+					_to_map(oc + Vector2(ohw, ohd), origin_xz, scale_px, right, fwd),
+					_to_map(oc + Vector2(-ohw, ohd), origin_xz, scale_px, right, fwd),
+				])
+				draw_colored_polygon(op_poly, Color(0.24, 0.28, 0.24, 0.55))
+				draw_polyline(PackedVector2Array([op_poly[0], op_poly[1], op_poly[2], op_poly[3], op_poly[0]]), Color("#9ca7a0"), 1.2)
+				var og := _to_map(op.gate_world, origin_xz, scale_px, right, fwd)
+				draw_circle(og, 2.2, AMBER)
+
 			# Watchtower & campfire
 			var tw := _to_map(data.get("watchtower", Vector2.ZERO), origin_xz, scale_px, right, fwd)
 			draw_rect(Rect2(tw - Vector2(3, 3), Vector2(6, 6)), AMBER)
@@ -556,11 +585,17 @@ class MinimapView extends Control:
 			draw_circle(base_pt, 3.8, Color("#6fe3b5"))
 			draw_circle(base_pt, 1.8, INK)
 
-		# Vehicle
+		# Vehicle & neighbor vehicles
 		if is_instance_valid(session.cruiser):
 			var vp := _to_map(Vector2(session.cruiser.global_position.x, session.cruiser.global_position.z), origin_xz, scale_px, right, fwd)
 			draw_rect(Rect2(vp - Vector2(2.8, 2.8), Vector2(5.6, 5.6)), Color("#70c7e0"))
-		# Companion dog & active human ally
+		var ncars: Variant = session.get("neighbor_cruisers")
+		if ncars is Array:
+			for ncar in ncars:
+				if is_instance_valid(ncar):
+					var nvp := _to_map(Vector2(ncar.global_position.x, ncar.global_position.z), origin_xz, scale_px, right, fwd)
+					draw_rect(Rect2(nvp - Vector2(2.5, 2.5), Vector2(5.0, 5.0)), Color("#e0b868"))
+		# Companion dog, active human ally & neighbor survivors
 		if is_instance_valid(session.dog) and not session.dog.dead:
 			var dp := _to_map(Vector2(session.dog.global_position.x, session.dog.global_position.z), origin_xz, scale_px, right, fwd)
 			draw_circle(dp, 2.3, Color("#9cd47d"))
@@ -568,6 +603,13 @@ class MinimapView extends Control:
 			var ally_node: Node3D = session.get("ally") as Node3D
 			var ap := _to_map(Vector2(ally_node.global_position.x, ally_node.global_position.z), origin_xz, scale_px, right, fwd)
 			draw_circle(ap, 2.6, Color("#66d9ff"))
+		var neighbors: Variant = session.get("survivor_neighbors")
+		if neighbors is Array:
+			for npc in neighbors:
+				if is_instance_valid(npc):
+					var np_pos := _to_map(Vector2(npc.global_position.x, npc.global_position.z), origin_xz, scale_px, right, fwd)
+					var ncol := Color("#f5d76e") if str(npc.get("character_kind")) == "lara" else Color("#7ee8fa")
+					draw_circle(np_pos, 2.8, ncol)
 		# Nearby zombies
 		for z in session.zombies:
 			if is_instance_valid(z):

@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="WeaponData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://items/weapon_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+display_name = "FLAMETHROWER"
+pickup_message = "Flamethrower equipped. Hold Click to torch infected."
+uses_revolver_model = false
+uses_sniper_model = false
+uses_crossbow_model = false
+uses_flamethrower_model = true
+quiet = false
+magazine = 100
+starting_reserve = 200
+reload_seconds = 3.0
+cooldown = 0.08
+damage = 1
+range_m = 11.5
+noise_seconds = 2.4

@@ -33,10 +33,24 @@ var _look_pitch := 0.0
 var _bank := 0.0
 var _air_weight := 0.0
 var _collapse_start := 0.0
+var _collapse_starts := {}
 var _cloak_bones: Array[int] = []
 var _cloak_rest: Array[Quaternion] = []
 var _cloak_lift := 0.09
 var _cloak_sway := 0.0
+
+const ZOMBIE_PACK_PATH := "res://art/characters/mixamo-zombie-anims.glb"
+const ZOMBIE_LOOP_CLIPS := [
+	&"infected_idle", &"idle_twitch", &"idle_alert", &"idle_look",
+	&"idle_sway", &"idle_scratch", &"idle_agony",
+	&"shamble", &"walk_brisk", &"walk_creep", &"chase",
+	&"crawl", &"crawl_fast", &"bite_ground",
+]
+const STRIDE_CLIPS := [
+	&"walk", &"sneak_walk", &"run",
+	&"shamble", &"walk_brisk", &"walk_creep", &"chase", &"crawl", &"crawl_fast",
+]
+static var _zombie_pack_cache := {}
 
 func create(asset: PackedScene, parent: Node3D, forward_positive_z := true, tint := Color.WHITE) -> void:
 	model = asset.instantiate()
@@ -82,7 +96,8 @@ func create(asset: PackedScene, parent: Node3D, forward_positive_z := true, tint
 	for clip in player.get_animation_list():
 		if clip in [&"standing", &"idle", &"walk", &"sneak_walk", &"run", &"shamble", &"chase", &"infected_idle"]:
 			player.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
-	_collapse_start = _find_collapse_start()
+	_collapse_start = _find_collapse_start(&"death")
+	_collapse_starts[&"death"] = _collapse_start
 
 func _cache_axes() -> void:
 	if skeleton == null or model == null:
@@ -462,6 +477,41 @@ func seat_pose(seat: Transform3D, wheel: Vector3, steering: float, delta := 0.0)
 			var q := Quaternion(_right, -0.78 * SEAT_CURVE[mini(i, SEAT_CURVE.size() - 1)])
 			_set_global_rotation(_cloak_bones[i], (q * _cloak_rest[i]).normalized())
 
+func passenger_seat_pose(seat: Transform3D, delta := 0.0) -> void:
+	_tick(&"standing", 0.0, 1.0, 0.0)
+	player.seek(0.0, true)
+	aim_weight = 0.0
+	_life_time += delta
+	_breath_phase = fposmod(_breath_phase + delta * 0.22, 1.0)
+	var breath := sin(_breath_phase * TAU)
+	var spine: int = bones["spine"]
+	var up := skeleton.global_basis.inverse() * seat.basis.y
+	var forward_lean := -seat.basis.z
+	_swing(spine, up, up + skeleton.global_basis.inverse() * forward_lean * 0.14)
+	skeleton.force_update_all_bone_transforms()
+	var chest: int = bones.get("chest", -1)
+	if chest >= 0:
+		_rotate_bone(chest, -0.014 * breath, 0.0, 0.0)
+	var head: int = bones.get("head", -1)
+	if head >= 0:
+		_rotate_bone(head, 0.015 * sin(_life_time * 0.40), sin(_life_time * 0.28) * 0.14, 0.0)
+	for side in ["L", "R"]:
+		var sign_side := 1.0 if side == "R" else -1.0
+		var ankle: int = bones["foot." + side]
+		var foot_at := seat * Vector3(sign_side * 0.11, -0.30, -0.45)
+		var knee_pole := seat * Vector3(sign_side * 0.16, -0.03, -0.46)
+		_place_limb(bones["thigh." + side], bones["shin." + side], ankle, foot_at, knee_pole, 1.0)
+		_align_bone(ankle, bone_transform("foot." + side, true).basis, 1.0)
+		var lap_at := seat * Vector3(sign_side * 0.16, -0.04, -0.26)
+		var elbow_pole := seat * Vector3(sign_side * 0.26, 0.04, 0.02)
+		_place_arm(side, lap_at, elbow_pole, 0.90)
+	curl_grip(false, 0.0)
+	if not _cloak_bones.is_empty() and skeleton != null:
+		const SEAT_CURVE := [0.30, 0.52, 0.70, 0.84, 0.94, 1.0]
+		for i in range(_cloak_bones.size()):
+			var q := Quaternion(_right, -0.78 * SEAT_CURVE[mini(i, SEAT_CURVE.size() - 1)])
+			_set_global_rotation(_cloak_bones[i], (q * _cloak_rest[i]).normalized())
+
 func _add_sneak_walk() -> void:
 	var library := player.get_animation_library(&"")
 	if library.has_animation(&"sneak_walk"):
@@ -537,6 +587,123 @@ func _pose_track(animation: Animation, type: Animation.TrackType, path: NodePath
 	animation.track_insert_key(track, animation.length, value)
 
 
+## Installs the shared Mixamo Zombie Pack animations onto Mixamo-rigged zombies.
+func install_zombie_pack() -> void:
+	if skeleton == null or player == null:
+		return
+	var hips_idx := skeleton.find_bone("Hips")
+	if hips_idx < 0 or skeleton.find_bone("Spine2") < 0 or skeleton.find_bone("LeftToeBase") < 0:
+		return
+	var pack := _get_zombie_pack()
+	if pack.is_empty():
+		return
+	var source_hips_len: float = maxf(1.0, float(pack.get("hips_len", 114.47)))
+	var target_hips_len: float = maxf(1.0, skeleton.get_bone_rest(hips_idx).origin.length())
+	var scale_ratio: float = target_hips_len / source_hips_len
+	var root_node := player.get_node(player.root_node)
+	var skel_path := str(root_node.get_path_to(skeleton))
+	var library := player.get_animation_library(&"")
+	var anims: Dictionary = pack.get("anims", {})
+	for clip_name in anims:
+		if library.has_animation(clip_name):
+			continue
+		var src_anim := anims[clip_name] as Animation
+		if src_anim == null:
+			continue
+		var cloned := _retarget_mixamo_clip(src_anim, skel_path, scale_ratio)
+		cloned.loop_mode = Animation.LOOP_LINEAR if clip_name in ZOMBIE_LOOP_CLIPS else Animation.LOOP_NONE
+		library.add_animation(clip_name, cloned)
+	for clip in player.get_animation_list():
+		if clip in ZOMBIE_LOOP_CLIPS:
+			player.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
+	for dclip in [&"death", &"death_forward", &"stumble_fall"]:
+		if player.has_animation(dclip) and not _collapse_starts.has(dclip):
+			_collapse_starts[dclip] = _find_collapse_start(dclip)
+
+static func _get_zombie_pack() -> Dictionary:
+	if not _zombie_pack_cache.is_empty():
+		return _zombie_pack_cache
+	if not ResourceLoader.exists(ZOMBIE_PACK_PATH):
+		return {}
+	var packed := load(ZOMBIE_PACK_PATH) as PackedScene
+	if packed == null:
+		return {}
+	var inst := packed.instantiate()
+	var sk := _find_static(inst, "Skeleton3D") as Skeleton3D
+	var ap := _find_static(inst, "AnimationPlayer") as AnimationPlayer
+	if sk == null or ap == null:
+		inst.free()
+		return {}
+	var hips_idx := sk.find_bone("Hips")
+	var hips_len := sk.get_bone_rest(hips_idx).origin.length() if hips_idx >= 0 else 114.47
+	var anims := {}
+	for clip in ap.get_animation_list():
+		anims[clip] = ap.get_animation(clip).duplicate()
+	inst.free()
+	_zombie_pack_cache = { "hips_len": hips_len, "anims": anims }
+	return _zombie_pack_cache
+
+static func _find_static(node: Node, type_name: String) -> Node:
+	if node.is_class(type_name):
+		return node
+	for child in node.get_children():
+		var res := _find_static(child, type_name)
+		if res != null:
+			return res
+	return null
+
+func _retarget_mixamo_clip(src: Animation, skel_path: String, scale_ratio: float) -> Animation:
+	var out := Animation.new()
+	out.length = src.length
+	out.step = src.step
+	for t in range(src.get_track_count()):
+		var raw_path := str(src.track_get_path(t))
+		var colon := raw_path.find(":")
+		if colon < 0:
+			continue
+		var bone_name := raw_path.substr(colon + 1)
+		if skeleton.find_bone(bone_name) < 0:
+			continue
+		var ttype := src.track_get_type(t)
+		var new_track := out.add_track(ttype)
+		out.track_set_path(new_track, NodePath("%s:%s" % [skel_path, bone_name]))
+		out.track_set_interpolation_type(new_track, src.track_get_interpolation_type(t))
+		out.track_set_interpolation_loop_wrap(new_track, src.track_get_interpolation_loop_wrap(t))
+		var is_hips_pos := (bone_name == "Hips" and ttype == Animation.TYPE_POSITION_3D)
+		for k in range(src.track_get_key_count(t)):
+			var time := src.track_get_key_time(t, k)
+			var val: Variant = src.track_get_key_value(t, k)
+			if is_hips_pos and val is Vector3 and not is_equal_approx(scale_ratio, 1.0):
+				val = (val as Vector3) * scale_ratio
+			out.track_insert_key(new_track, time, val, src.track_get_key_transition(t, k))
+	return out
+
+func has_clip(clip_name: StringName) -> bool:
+	return player != null and player.has_animation(clip_name)
+
+func clip_length(clip_name: StringName, fallback := 1.0) -> float:
+	if player != null and player.has_animation(clip_name):
+		return player.get_animation(clip_name).length
+	return fallback
+
+func play_zombie_clip(clip: StringName, delta: float, rate := 1.0, transition := 0.16, restart := false, hit_back := 0.0, hit_twist := 0.0) -> void:
+	if player == null:
+		return
+	if not player.has_animation(clip):
+		clip = &"infected_idle"
+	if restart and player.has_animation(clip):
+		player.play(clip, transition)
+		player.seek(0.0, true)
+		active_clip = clip
+		player.speed_scale = rate
+		player.advance(delta)
+		if skeleton != null:
+			skeleton.force_update_all_bone_transforms()
+	else:
+		_tick(clip, delta, rate, transition)
+	if skeleton != null and (absf(hit_back) > 0.001 or absf(hit_twist) > 0.001):
+		_apply_hit_recoil(hit_back, hit_twist)
+
 func stagger(delta: float, speed: float, chase: bool, attacking: bool, stunned: bool, hit_back := 0.0, hit_twist := 0.0) -> void:
 	var clip := &"infected_idle"
 	var rate := pace_factor
@@ -546,9 +713,13 @@ func stagger(delta: float, speed: float, chase: bool, attacking: bool, stunned: 
 		clip = &"strike"
 		rate = 1.7 * pace_factor
 	elif recoiling:
-		# Slow the shamble stride instead of snapping into a stiff flinch or upright idle pose.
-		clip = &"shamble"
-		rate = clampf(maxf(speed, 0.34) / 1.32, 0.28, 0.72) * pace_factor
+		if has_clip(&"hit_flinch"):
+			clip = &"hit_flinch"
+			rate = 1.35 * pace_factor
+		else:
+			# Slow the shamble stride instead of snapping into a stiff flinch or upright idle pose.
+			clip = &"shamble"
+			rate = clampf(maxf(speed, 0.34) / 1.32, 0.28, 0.72) * pace_factor
 		transition = 0.12
 	elif speed > 0.22:
 		if chase and speed > 2.45:
@@ -582,23 +753,28 @@ func _apply_hit_recoil(hit_back: float, hit_twist: float) -> void:
 		_rotate_bone(arm_r, hit_back * 0.34, 0.0, absf(hit_back) * 0.28)
 	skeleton.force_update_all_bone_transforms()
 
-func fall(delta: float) -> void:
-	_tick(&"death", delta, 1.0, 0.08)
+func fall(delta: float, clip: StringName = &"death") -> void:
+	var target := clip if has_clip(clip) else &"death"
+	_tick(target, delta, 1.0, 0.08)
 
-func fall_length() -> float:
-	return player.get_animation(&"death").length if player != null and player.has_animation(&"death") else 1.0
+func fall_length(clip: StringName = &"death") -> float:
+	var target := clip if has_clip(clip) else &"death"
+	return player.get_animation(target).length if player != null and player.has_animation(target) else 1.0
 
-func collapse_start_time() -> float:
+func collapse_start_time(clip: StringName = &"death") -> float:
+	var target := clip if has_clip(clip) else &"death"
+	if _collapse_starts.has(target):
+		return float(_collapse_starts[target])
 	return _collapse_start
 
-func _find_collapse_start() -> float:
-	if player == null or not player.has_animation(&"death") or skeleton == null:
+func _find_collapse_start(clip: StringName = &"death") -> float:
+	if player == null or not player.has_animation(clip) or skeleton == null:
 		return 0.0
-	var anim := player.get_animation(&"death")
+	var anim := player.get_animation(clip)
 	var hips: int = bones.get("hips", -1)
 	if hips < 0 or anim.length <= 0.2:
 		return 0.0
-	player.play(&"death", 0.0)
+	player.play(clip, 0.0)
 	player.seek(0.0, true)
 	skeleton.force_update_all_bone_transforms()
 	var use_local_hips := skeleton.get_bone_parent(hips) < 0
@@ -625,22 +801,24 @@ func _find_collapse_start() -> float:
 	skeleton.force_update_all_bone_transforms()
 	return drop_at
 
-func begin_fall(start_seconds: float, blend := 0.14) -> void:
-	if player == null or not player.has_animation(&"death"):
+func begin_fall(start_seconds: float, blend := 0.14, clip: StringName = &"death") -> void:
+	var target := clip if has_clip(clip) else &"death"
+	if player == null or not player.has_animation(target):
 		return
-	player.play(&"death", blend)
+	player.play(target, blend)
 	player.speed_scale = 1.0
 	player.seek(start_seconds, false)
 	player.advance(0.0)
-	active_clip = &"death"
+	active_clip = target
 	if skeleton != null:
 		skeleton.force_update_all_bone_transforms()
 
-func advance_fall(delta: float, seconds: float, hit_back := 0.0, hit_twist := 0.0) -> void:
-	if player == null or not player.has_animation(&"death"):
+func advance_fall(delta: float, seconds: float, hit_back := 0.0, hit_twist := 0.0, clip: StringName = &"death") -> void:
+	var target := clip if has_clip(clip) else &"death"
+	if player == null or not player.has_animation(target):
 		return
-	if active_clip != &"death":
-		begin_fall(seconds, 0.12)
+	if active_clip != target:
+		begin_fall(seconds, 0.12, target)
 	else:
 		player.advance(delta)
 	if skeleton != null:
@@ -648,10 +826,25 @@ func advance_fall(delta: float, seconds: float, hit_back := 0.0, hit_twist := 0.
 		if absf(hit_back) > 0.001 or absf(hit_twist) > 0.001:
 			_apply_hit_recoil(hit_back, hit_twist)
 
-func sample_fall(seconds: float) -> void:
-	if active_clip != &"death":
-		fall(0.0)
-	player.seek(seconds, true)
+func sample_fall(seconds: float, clip: StringName = &"death") -> void:
+	var target := clip if has_clip(clip) else &"death"
+	if active_clip != target:
+		fall(0.0, target)
+	if player != null and player.has_animation(target):
+		player.seek(clampf(seconds, 0.0, player.get_animation(target).length), true)
+	if skeleton != null:
+		skeleton.force_update_all_bone_transforms()
+
+func sample_clip(clip: StringName, seconds: float, blend := 0.14) -> void:
+	if player == null or not player.has_animation(clip):
+		return
+	if active_clip != clip:
+		player.play(clip, blend)
+		active_clip = clip
+	player.speed_scale = 0.0
+	player.seek(clampf(seconds, 0.0, player.get_animation(clip).length), true)
+	if skeleton != null:
+		skeleton.force_update_all_bone_transforms()
 
 func _tick(clip: StringName, delta: float, speed: float, transition: float) -> void:
 	if player == null or not player.has_animation(clip):
@@ -659,9 +852,9 @@ func _tick(clip: StringName, delta: float, speed: float, transition: float) -> v
 	if active_clip != clip:
 		var last_anim := player.get_animation(active_clip) if active_clip != &"" else null
 		var old_phase := player.current_animation_position / last_anim.length if last_anim != null and last_anim.length > 0.001 else 0.0
-		var was_stride := active_clip in [&"walk", &"sneak_walk", &"run", &"shamble", &"chase"]
+		var was_stride := active_clip in STRIDE_CLIPS
 		player.play(clip, transition)
-		if was_stride and clip in [&"walk", &"sneak_walk", &"run", &"shamble", &"chase"]:
+		if was_stride and clip in STRIDE_CLIPS:
 			player.seek(old_phase * player.get_animation(clip).length)
 		active_clip = clip
 	player.speed_scale = speed

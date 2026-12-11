@@ -8,6 +8,8 @@ const SOLAR := Vector2(9.7, -22.4)
 const VEHICLE_PAD := Vector2(7.4, -16.5)
 const GATE := Vector2(0.0, -28.1)
 const TOWER_STAIRS := Vector2(7.4, -26.15)
+const LARA_SITE := Vector2(-98.0, -38.0)
+const MAYA_SITE := Vector2(96.0, -38.0)
 
 const PAVED_ROADS := [
 	[Vector2(0.0, -28.1), Vector2(0.0, -68.0)],
@@ -19,6 +21,9 @@ const PAVED_ROADS := [
 const SOIL_ROADS := [
 	[Vector2(-58.0, -68.0), Vector2(-72.0, -34.0), Vector2(-66.0, 6.0), Vector2(-135.0, 36.0), Vector2(-285.0, 44.0), Vector2(-362.0, -18.0), Vector2(-342.0, -190.0), Vector2(-225.0, -212.0)],
 	[Vector2(54.0, -69.5), Vector2(72.0, -40.0), Vector2(66.0, -10.0), Vector2(148.0, 24.0), Vector2(292.0, 34.0), Vector2(358.0, -182.0), Vector2(228.0, -206.0)],
+	[Vector2(-86.5, -42.0), Vector2(-72.0, -44.0), Vector2(-58.0, -68.0)],
+	[Vector2(84.5, -38.0), Vector2(72.0, -40.0)],
+	[Vector2(-46.0, -68.0), Vector2(-52.0, -96.0), Vector2(-28.0, -114.0), Vector2(-2.0, -112.0), Vector2(24.0, -96.0)],
 	[Vector2(-46.0, -68.0), Vector2(-64.0, -116.0), Vector2(-104.0, -152.0), Vector2(-168.0, -230.0), Vector2(-296.0, -262.0), Vector2(-352.0, -455.0), Vector2(-190.0, -518.0), Vector2(-10.0, -482.0)],
 	[Vector2(30.0, -69.0), Vector2(24.0, -96.0), Vector2(54.0, -134.0), Vector2(130.0, -205.0), Vector2(256.0, -252.0), Vector2(342.0, -445.0), Vector2(195.0, -525.0), Vector2(12.0, -490.0)],
 ]
@@ -84,7 +89,10 @@ static func elevation(x: float, z: float) -> float:
 	var gate_flat := smoothstep(1.4, 3.6, point.distance_to(GATE))
 	var tower_flat := smoothstep(1.0, 2.7, point.distance_to(TOWER_STAIRS))
 	var east_bank := smoothstep(0, 22.0, absf(x) - 15.0) * sin(z * 0.11) * 0.28 * road_tame
-	return LEVEL + road_crown + (bumps * worn + east_bank) * fixtures * threshold * vehicle_flat * gate_flat * tower_flat
+	var lara_flat := 1.0 - smoothstep(13.5, 22.0, maxf(absf(x - LARA_SITE.x), absf(z - LARA_SITE.y)))
+	var maya_flat := 1.0 - smoothstep(13.5, 22.0, maxf(absf(x - MAYA_SITE.x), absf(z - MAYA_SITE.y)))
+	var outpost_scale := 1.0 - maxf(lara_flat, maya_flat)
+	return LEVEL + road_crown + (bumps * worn + east_bank) * fixtures * threshold * vehicle_flat * gate_flat * tower_flat * outpost_scale
 
 static func trail_amount(point: Vector2) -> float:
 	var distance := minf(_line_distance(point, HATCH, SHED), _line_distance(point, HATCH, SOLAR))
@@ -98,7 +106,7 @@ static func _line_distance(point: Vector2, start: Vector2, end: Vector2) -> floa
 	var fraction := clampf((point - start).dot(span) / span.length_squared(), 0.0, 1.0)
 	return point.distance_to(start + span * fraction)
 
-func generate(zone: Rect2, soil: ShaderMaterial, solid := true, step := CELL) -> void:
+func generate(zone: Rect2, soil: ShaderMaterial, solid := true, step := CELL, cutouts: Array[Rect2] = []) -> void:
 	if solid:
 		add_to_group("soft_ground")
 	var mesh := MeshInstance3D.new()
@@ -111,6 +119,8 @@ func generate(zone: Rect2, soil: ShaderMaterial, solid := true, step := CELL) ->
 	var indices := PackedInt32Array()
 	var count_x := maxi(2, roundi(zone.size.x / step) + 1)
 	var count_z := maxi(2, roundi(zone.size.y / step) + 1)
+	var dx_step := zone.size.x / float(count_x - 1)
+	var dz_step := zone.size.y / float(count_z - 1)
 	for row in range(count_z):
 		for col in range(count_x):
 			var x := zone.position.x + zone.size.x * float(col) / float(count_x - 1)
@@ -130,9 +140,17 @@ func generate(zone: Rect2, soil: ShaderMaterial, solid := true, step := CELL) ->
 			var hollow := clampf(0.5 - curvature * 5.2, 0.0, 1.0)
 			colors.append(Color(ridge, hollow, paved_amount(pt), trail_amount(pt)))
 			if col < count_x - 1 and row < count_z - 1:
-				var origin := row * count_x + col
-				indices.append_array(PackedInt32Array([origin, origin + 1, origin + count_x,
-					origin + 1, origin + count_x + 1, origin + count_x]))
+				var skip := false
+				if not cutouts.is_empty():
+					var mid := Vector2(x + dx_step * 0.5, z + dz_step * 0.5)
+					for hole in cutouts:
+						if hole.has_point(mid):
+							skip = true
+							break
+				if not skip:
+					var origin := row * count_x + col
+					indices.append_array(PackedInt32Array([origin, origin + 1, origin + count_x,
+						origin + 1, origin + count_x + 1, origin + count_x]))
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
