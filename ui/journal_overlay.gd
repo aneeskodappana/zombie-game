@@ -128,8 +128,8 @@ func _refresh() -> void:
 		_tab_buttons[i].modulate = AMBER if i == _tab else Color.WHITE
 
 	var active_lead: String = inv.active_lead_text()
-	if session.shelter_mission_active():
-		active_lead = session.shelter_objective_text()
+	if not session.mission_title().is_empty():
+		active_lead = session.mission_objective_text()
 	_feedback_label.text = _feedback_text if not _feedback_text.is_empty() else ("Active Lead: " + active_lead)
 	_feedback_label.add_theme_color_override("font_color", _feedback_color if not _feedback_text.is_empty() else TEAL)
 
@@ -216,13 +216,12 @@ func _build_evidence_tab(inv: RefCounted) -> void:
 	deduce_btn.custom_minimum_size = Vector2(160, 36)
 	deduce_btn.disabled = _selected_clue_a.is_empty() or _selected_clue_b.is_empty()
 	deduce_btn.pressed.connect(func() -> void:
-		var res: Dictionary = inv.try_deduce(_selected_clue_a, _selected_clue_b)
+		var res: Dictionary = session.link_evidence(_selected_clue_a, _selected_clue_b)
 		if res.ok:
 			_feedback_text = "DEDUCTION SOLVED — %s: %s (+%d Salvage)" % [res.title, res.outcome, int(res.salvage)]
 			_feedback_color = GREEN
 			_selected_clue_a = ""
 			_selected_clue_b = ""
-			session.rules.say("Deduction solved: %s (+%d Salvage)" % [res.title, int(res.salvage)])
 		else:
 			_feedback_text = res.msg
 			_feedback_color = AMBER

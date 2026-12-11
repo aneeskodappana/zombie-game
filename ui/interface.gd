@@ -305,16 +305,16 @@ class Overlay extends Control:
 		_panel(Rect2(16, 84, lead_w, 58))
 		var obj_txt: String = session.destination_name()
 		var lead_txt: String = inv.active_lead_text() if inv != null else ""
-		var shelter_active: bool = session.shelter_mission_active()
-		if shelter_active:
-			_write(Vector2(28, 102), "RESTORE SHELTER 07", 12, AMBER)
-			_write(Vector2(28, 120), session.shelter_objective_text(), 12, INK)
+		var mission_title: String = session.mission_title()
+		if not mission_title.is_empty():
+			_write(Vector2(28, 102), mission_title.to_upper(), 12, AMBER)
+			_write(Vector2(28, 120), session.mission_objective_text(), 12, INK)
 			_write(Vector2(28, 136), obj_txt, 10, MUTED)
 		else:
 			_write(Vector2(28, 102), "LEAD: %s" % lead_txt, 12, TEAL)
 		var stealth_col := GREEN if session.stealth_state in ["HIDDEN", "SHELTER"] else (Color("#ff6b57") if session.stealth_state == "LOUD" else AMBER)
 		var dog_info: Dictionary = roster.animals.get("dog", {}) if roster != null else {}
-		if not shelter_active:
+		if mission_title.is_empty():
 			_write(Vector2(28, 122), "STEALTH: %s   ·   CLUES %d/%d   ·   RESCUED %d/%d   ·   SCOUT TRUST %d%%" % [
 				session.stealth_state,
 				inv.found_count() if inv != null else 0,
@@ -595,10 +595,10 @@ class MinimapView extends Control:
 				draw_line(bp + Vector2(3.0, -3.0), bp + Vector2(-3.0, 3.0), Color("#ff5b4a"), 1.8)
 
 		# Active navigation path leading back to base (Shelter 07 Hatch)
-		var shelter_active: bool = session.shelter_mission_active()
-		if not shelter_active:
+		var mission_active: bool = not session.mission_title().is_empty()
+		if not mission_active:
 			_update_base_path(eli_pos)
-		if not shelter_active and _base_path.size() >= 2:
+		if not mission_active and _base_path.size() >= 2:
 			var mapped := PackedVector2Array()
 			for pt in _base_path:
 				mapped.append(_to_map(pt, origin_xz, scale_px, right, fwd))
@@ -642,7 +642,7 @@ class MinimapView extends Control:
 		# Player directional arrow at center (always facing up as minimap rotates)
 		var c := size * 0.5
 		draw_colored_polygon(PackedVector2Array([c + Vector2(0, -6.0), c + Vector2(4.0, 4.0), c + Vector2(0, 2.2), c + Vector2(-4.0, 4.0)]), INK)
-		var target: Vector3 = session.destination() if shelter_active else Vector3.INF
+		var target: Vector3 = session.destination() if mission_active else Vector3.INF
 		if target.is_finite():
 			var pin := _to_map(Vector2(target.x, target.z), origin_xz, scale_px, right, fwd)
 			pin = c + (pin - c).limit_length(size.x * 0.5 - 12.0)

@@ -184,8 +184,8 @@ static func load_game(session, path := SAVE_PATH) -> String:
 		for cid: String in inv.clues:
 			var is_f := bool(cf.get(cid, false))
 			inv.clues[cid]["found"] = is_f
-			if is_f and session.world.has_method("mark_clue_collected"):
-				session.world.mark_clue_collected(cid)
+			if session.world.has_method("set_clue_collected"):
+				session.world.set_clue_collected(cid, is_f)
 		var sd: Array = inv_data.get("solved_deductions", [])
 		for d: Dictionary in inv.deductions:
 			d["solved"] = str(d.get("id", "")) in sd

@@ -373,9 +373,8 @@ func _physics_process(delta: float) -> void:
 			var shelter_was_active := rules.shelter_mission_active()
 			rules.interact(eligible)
 			if shelter_was_active and rules.shelter_step == SurvivalRules.ShelterStep.COMPLETE:
-				var completion := rules.notice
-				var save_notice := SAVE_MANAGER.save_game(self, SAVE_MANAGER.AUTOSAVE_PATH)
-				rules.say("%s %s" % [completion, save_notice])
+				var completion := "Shelter 07 restored. Follow Convoy 4 started." if convoy_mission_active() else rules.notice
+				_save_mission_checkpoint(completion)
 	if Input.is_action_just_pressed("torch"):
 		if rules.torch_charge > 0:
 			eli.torch = not eli.torch
@@ -803,6 +802,9 @@ func _update_interaction() -> void:
 	var best_score := INF
 	var points := world.interaction_points()
 	points.merge(world.dynamic_points(self), true)
+	if rules.shelter_step in [SurvivalRules.ShelterStep.INSTALL_FILTER, SurvivalRules.ShelterStep.COMPLETE]:
+		points.erase(&"shed")
+	var seeking_transit_log: bool = convoy_mission_active() and investigation.convoy_step() == InvestigationManager.ConvoyStep.CHECKPOINT
 	if world.is_outdoors(body_pos) and cruiser != null and not cruiser.destroyed:
 		points[&"cruiser"] = cruiser.closest_entry_point(from)
 	if is_instance_valid(ally) and not driving():
@@ -848,6 +850,8 @@ func _update_interaction() -> void:
 		if not obstruction.is_empty() and from.distance_to(obstruction.position) < distance - 0.30:
 			continue
 		var score := flat_dist - aim_dot * 0.45
+		if seeking_transit_log and station == &"clue_checkpoint_log" and aim_dot >= 0.55:
+			score -= 1.25
 		if score < best_score:
 			best_score = score
 			eligible = station
@@ -1116,12 +1120,29 @@ func _spawn_enemy(kind: EnemyData, spawn: Vector3) -> Enemy:
 func shelter_mission_active() -> bool:
 	return world.survival != null and world.survival.restore_shelter_07 and rules.shelter_mission_active()
 
-func shelter_objective_text() -> String:
+func convoy_mission_active() -> bool:
+	return world.survival != null and world.survival.restore_shelter_07 and rules.shelter_step == SurvivalRules.ShelterStep.COMPLETE and investigation.convoy_step() != InvestigationManager.ConvoyStep.COMPLETE
+
+func mission_title() -> String:
+	if shelter_mission_active():
+		return "Restore Shelter 07"
+	return "Follow Convoy 4" if convoy_mission_active() else ""
+
+func mission_objective_text() -> String:
+	if convoy_mission_active():
+		match investigation.convoy_step():
+			InvestigationManager.ConvoyStep.TAPE: return "Play the tape in the Radio Room."
+			InvestigationManager.ConvoyStep.MANIFEST: return "Use UV (U) to read the Pump Shed manifest."
+			InvestigationManager.ConvoyStep.CONNECT: return "Link the tape and manifest in the journal (J)."
+			InvestigationManager.ConvoyStep.CHECKPOINT: return "Find the transit log at Checkpoint 07."
 	match rules.shelter_step:
 		SurvivalRules.ShelterStep.INSPECT: return "Inspect the water cistern in the utility room."
 		SurvivalRules.ShelterStep.FIND_FILTER: return "Find the spare filter in the Pump Shed."
 		SurvivalRules.ShelterStep.INSTALL_FILTER: return "Return to Shelter 07 and install the filter."
 		_: return ""
+
+func _save_mission_checkpoint(message: String) -> void:
+	rules.say("%s %s" % [message, SAVE_MANAGER.save_game(self, SAVE_MANAGER.AUTOSAVE_PATH)])
 
 func destination() -> Vector3:
 	return world.objective_target(self)
@@ -1260,11 +1281,33 @@ func interact_clue(cid: String) -> void:
 	var c: Dictionary = investigation.clues.get(cid, {})
 	if c.is_empty():
 		return
+	if c.requires_uv and not (eli.torch and eli.uv_mode and rules.torch_charge > 0.0):
+		rules.say("Use UV (U) to read this clue." if rules.torch_charge > 0.0 else "The torch is empty. Recharge at the shelter dock.")
+		return
+	var convoy_was_active := convoy_mission_active()
 	var found: Dictionary = investigation.discover_clue(cid)
 	if not found.is_empty():
-		if world.has_method("mark_clue_collected"):
-			world.mark_clue_collected(cid)
-		rules.say("Clue logged: %s (+8 Salvage). Press J for Evidence Board." % found.title)
+		if world.has_method("set_clue_collected"):
+			world.set_clue_collected(cid, true)
+		if convoy_was_active and not convoy_mission_active():
+			_complete_convoy_mission()
+		elif convoy_was_active and cid == "radio_tape":
+			rules.say("Tape: Convoy 4 stalled on Highway 7. The manifest is in the Pump Shed.")
+		else:
+			rules.say("Clue logged: %s (+8 Salvage). Press J for Evidence Board." % found.title)
+
+func link_evidence(clue_a: String, clue_b: String) -> Dictionary:
+	var convoy_was_active := convoy_mission_active()
+	var result: Dictionary = investigation.try_deduce(clue_a, clue_b)
+	if result.ok:
+		if convoy_was_active and not convoy_mission_active():
+			_complete_convoy_mission()
+		else:
+			rules.say("Deduction solved: %s (+%d Salvage)" % [result.title, int(result.salvage)])
+	return result
+
+func _complete_convoy_mission() -> void:
+	_save_mission_checkpoint("Follow Convoy 4 complete. The transit log points to North Relay.")
 
 func interact_rescue_animal(r: Node3D) -> void:
 	if not bool(r.get("rescued")):
@@ -1288,7 +1331,7 @@ func interact_rescue_animal(r: Node3D) -> void:
 			rules.say(roster.comfort(aid))
 
 func interact_radio() -> void:
-	if (rules.heard or investigation.solved_count() >= 1) and has_node("HUD") and $HUD.has_method("open_radio_ally"):
+	if (rules.heard or investigation.has_deduction("convoy_trail")) and has_node("HUD") and $HUD.has_method("open_radio_ally"):
 		$HUD.open_radio_ally()
 		return
 	rules.interact("radio")
@@ -1428,6 +1471,9 @@ func switch_world(scene_path: String, notice_msg := "") -> void:
 	session_elapsed = 0.0
 	creature_spawn_time = 6.0
 	_initial_distant_spawned = false
+	if world.has_method("set_clue_collected"):
+		for cid in investigation.clues:
+			world.set_clue_collected(cid, investigation.clues[cid].found)
 	if not notice_msg.is_empty():
 		rules.say(notice_msg)
 

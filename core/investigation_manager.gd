@@ -3,6 +3,8 @@ extends RefCounted
 ## Manages the detective mystery thread: clues, UV evidence, field photos,
 ## evidence board deductions, active leads, and research salvage.
 
+enum ConvoyStep { TAPE, MANIFEST, CONNECT, CHECKPOINT, COMPLETE }
+
 const CLUE_ORDER := [
 	"radio_tape",
 	"uv_manifest",
@@ -131,6 +133,23 @@ func solved_count() -> int:
 			n += 1
 	return n
 
+func has_deduction(id: String) -> bool:
+	for deduction in deductions:
+		if deduction.id == id:
+			return deduction.solved
+	return false
+
+func convoy_step() -> ConvoyStep:
+	if not clues["radio_tape"].found:
+		return ConvoyStep.TAPE
+	if not clues["uv_manifest"].found:
+		return ConvoyStep.MANIFEST
+	if not has_deduction("convoy_trail"):
+		return ConvoyStep.CONNECT
+	if not clues["checkpoint_log"].found:
+		return ConvoyStep.CHECKPOINT
+	return ConvoyStep.COMPLETE
+
 func try_deduce(clue_a: String, clue_b: String) -> Dictionary:
 	if clue_a == clue_b or clue_a.is_empty() or clue_b.is_empty():
 		return {"ok": false, "msg": "Select two different clues to connect on the board."}
@@ -164,16 +183,16 @@ func active_lead_text() -> String:
 		return "Check the Radio Room tape or Pump Shed with UV Light (U)"
 	if not clues["uv_manifest"].found:
 		return "Search the Pump Shed yard using UV Light (U) for hidden markings"
-	if solved_count() == 0:
+	if not has_deduction("convoy_trail"):
 		return "Open Evidence Board (J) to connect Shortwave Tape + UV Manifest"
 	if not clues["checkpoint_log"].found:
 		return "Follow Hwy 7 north to investigate Checkpoint 07"
 	if not clues["relay_sample"].found:
 		return "Collect the Chrysalis sample vial at North Relay"
-	if solved_count() < 2:
+	if not has_deduction("chrysalis_origin"):
 		return "Connect Transit Log + Chrysalis Sample on the Evidence Board (J)"
 	if not clues["campfire_notes"].found or not clues["west_recording"].found:
 		return "Investigate the Distant Campfire & West Outpost for Dr. Vance's trail"
-	if solved_count() < 3:
+	if not has_deduction("wild_escape"):
 		return "Connect Field Journal + Frequency Log on the Evidence Board (J)"
 	return "Chapter 1 Mystery Solved — Care for your Sanctuary & explore freely!"

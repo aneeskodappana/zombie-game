@@ -120,6 +120,9 @@ const UTILITY_WALL_H := 4.30
 const HATCH_TOP := Vector3(0, 1.1, -5.95)
 const HATCH_EXIT := Vector3(0, 3.6, -12.85)
 const MAIN_HALL_DOOR := Vector3(0, 1.0, 0.92)
+const RADIO_ROOM_DOOR := Vector3(11.2, 1.0, 0.92)
+const CHECKPOINT_APPROACH := Vector2(0.0, -57.0)
+const CHECKPOINT_ENTRY := Vector2(-9.35, -57.5)
 const UPPER_STAIRS := Vector3(0, 1, 5.06)
 const LOWER_STAIRS := Vector3(0, -0.59, 8.9)
 
@@ -790,6 +793,8 @@ func _radio() -> void:
 	_amber_pendant(Vector3(11.3, 4.24, -2.65))
 	# Raised brushed-steel tech deck & acoustic dark-slate/olive wall panels.
 	box(Vector3(11.7, 0.05, -2.85), Vector3(4.6, 0.10, 7.2), material.rubber_mat, self, true)
+	var threshold := box(Vector3(11.2, 0.015, 0.95), Vector3(1.50, 0.08, 0.46), material.brushed_steel, self, true)
+	threshold.rotation.x = atan2(0.10, 0.46)
 	box(Vector3(13.97, 2.15, -2.85), Vector3(0.05, 4.20, 7.2), material.olive_canvas)
 	box(Vector3(11.7, 2.15, -6.52), Vector3(4.6, 4.20, 0.05), material.slate)
 	# L-shaped corner comms desk (North bench + East wing).
@@ -2435,7 +2440,10 @@ func try_interact(id: StringName, session) -> bool:
 		session.interact_sanctuary_bowl()
 		return true
 	if id == &"radio":
-		session.interact_radio()
+		if session.convoy_mission_active() and session.investigation.convoy_step() == InvestigationManager.ConvoyStep.TAPE:
+			session.interact_clue("radio_tape")
+		else:
+			session.interact_radio()
 		return true
 	if id == &"companion_care":
 		session.interact_dog()
@@ -2543,11 +2551,15 @@ func prompt_for(id: StringName, session) -> String:
 		return "E  Feed & care for Sanctuary animals"
 	if id == &"companion_care":
 		return "E  Comfort & feed Scout     H  Follow / Wait"
+	if id == &"radio" and session.convoy_mission_active() and session.investigation.convoy_step() == InvestigationManager.ConvoyStep.TAPE:
+		return "E  Play the Convoy 4 tape"
 	var sid := String(id)
 	if sid.begins_with("clue_") and session != null and session.investigation != null:
 		var cid := sid.substr(5)
 		var c: Dictionary = session.investigation.clues.get(cid, {})
 		if not c.is_empty():
+			if cid == "radio_tape":
+				return "E  Play the Convoy 4 tape"
 			if bool(c.requires_uv) and not (session.eli.torch and session.eli.uv_mode):
 				return "E  Inspect %s  (Press U for UV Light)" % c.title
 			return "E  Inspect clue: %s" % c.title
@@ -2597,7 +2609,7 @@ func objective_target(session) -> Vector3:
 				return UPPER_STAIRS
 			return MAIN_HALL_DOOR if at.z > MAIN_HALL_DOOR.z else HATCH_EXIT
 		SurvivalRules.ShelterStep.COMPLETE:
-			return Vector3.INF
+			return _convoy_target(session, at, outdoors) if session.convoy_mission_active() else Vector3.INF
 	if not session.eli.equipped:
 		return UPPER_STAIRS if at.y > -0.9 else point(&"arms")
 	if not rules.filter_found and not rules.intake():
@@ -2610,16 +2622,57 @@ func objective_target(session) -> Vector3:
 		return LOWER_STAIRS if at.y < -0.9 else point(&"radio")
 	return Vector3.INF
 
+func _convoy_target(session, at: Vector3, outdoors: bool) -> Vector3:
+	var step: int = session.investigation.convoy_step()
+	if step == InvestigationManager.ConvoyStep.CONNECT:
+		return Vector3.INF
+	var in_radio_room := at.x > 9.3 and at.z < RADIO_ROOM_DOOR.z
+	if step == InvestigationManager.ConvoyStep.TAPE:
+		if outdoors:
+			return HATCH_EXIT
+		if at.y < -0.06:
+			return UPPER_STAIRS
+		if in_radio_room:
+			return _clue_nodes["radio_tape"].global_position
+		return MAIN_HALL_DOOR if at.z < MAIN_HALL_DOOR.z else RADIO_ROOM_DOOR
+	if not outdoors:
+		if at.y < -0.06:
+			return UPPER_STAIRS
+		if in_radio_room:
+			return RADIO_ROOM_DOOR
+		return MAIN_HALL_DOOR if at.z > MAIN_HALL_DOOR.z else HATCH_EXIT
+	if step == InvestigationManager.ConvoyStep.MANIFEST:
+		return _clue_nodes["uv_manifest"].global_position
+	if at.z >= FENCE_LINE:
+		return gate_center
+	if at.x > -8.5 and at.z > -58.1:
+		var waypoint := CHECKPOINT_APPROACH if at.z > -56.5 else CHECKPOINT_ENTRY
+		return Vector3(waypoint.x, surface_height(waypoint.x, waypoint.y), waypoint.y)
+	return _clue_nodes["checkpoint_log"].global_position
+
 func objective_name(session) -> String:
 	var target := objective_target(session)
 	if target == Vector3.INF:
-		return "Shelter online"
+		return "Evidence Board" if session.convoy_mission_active() else "Shelter online"
 	if target == UPPER_STAIRS or target == LOWER_STAIRS:
 		return "Utility stairs"
 	if target == MAIN_HALL_DOOR:
 		return "Main Hall door"
+	if target == RADIO_ROOM_DOOR:
+		return "Radio Room door"
+	if target == gate_center:
+		return "Perimeter gate" if gate_open else "Perimeter gate · G to open"
+	if Vector2(target.x, target.z) == CHECKPOINT_APPROACH:
+		return "Checkpoint road"
+	if Vector2(target.x, target.z) == CHECKPOINT_ENTRY:
+		return "Guardhouse entrance"
 	if target == HATCH_TOP or target == HATCH_EXIT:
 		return "Shelter front door"
+	if session.convoy_mission_active():
+		match session.investigation.convoy_step():
+			InvestigationManager.ConvoyStep.TAPE: return "Shortwave console"
+			InvestigationManager.ConvoyStep.MANIFEST: return "Pump Shed"
+			InvestigationManager.ConvoyStep.CHECKPOINT: return "Checkpoint 07 guardhouse"
 	for id in interactables:
 		if target == point(id):
 			return point_name(id)
@@ -4146,10 +4199,10 @@ func _update_clues_and_rescues(delta: float) -> void:
 			var near := player_pos.distance_to(d.global_position) < 16.0
 			mat.albedo_color.a = 0.88 if (uv_active and near) else 0.16
 
-func mark_clue_collected(cid: String) -> void:
+func set_clue_collected(cid: String, collected: bool) -> void:
 	var node: Node3D = _clue_nodes.get(cid)
 	if is_instance_valid(node):
-		node.visible = false
+		node.visible = not collected
 
 func nearest_discovery_target(from: Vector3, session) -> Dictionary:
 	var best_pos := Vector3.INF
