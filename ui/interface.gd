@@ -15,6 +15,7 @@ var journal_overlay: Control
 var workbench_overlay: Control
 var _travel_btn: Button
 var _load_btn: Button
+var _autosave_btn: Button
 var _face_btn: Button
 
 func _ready() -> void:
@@ -64,7 +65,7 @@ func _ready() -> void:
 	_load_btn.custom_minimum_size = Vector2(104, 40)
 	_load_btn.pressed.connect(func() -> void:
 		var s = get_parent()
-		s.rules.say(SAVE_MANAGER.load_game(s))
+		s.rules.say(SAVE_MANAGER.load_game(s, SAVE_MANAGER.quick_load_path()))
 		close_modals()
 	)
 	$PauseActions.add_child(_load_btn)
@@ -98,6 +99,17 @@ func _ready() -> void:
 	)
 	$PauseActions.add_child(_face_btn)
 	$PauseActions.move_child(_face_btn, 4)
+
+	_autosave_btn = Button.new()
+	_autosave_btn.text = "Load autosave"
+	_autosave_btn.custom_minimum_size = Vector2(112, 40)
+	_autosave_btn.pressed.connect(func() -> void:
+		var s = get_parent()
+		s.rules.say(SAVE_MANAGER.load_game(s, SAVE_MANAGER.AUTOSAVE_PATH))
+		close_modals()
+	)
+	$PauseActions.add_child(_autosave_btn)
+	$PauseActions.move_child(_autosave_btn, 3)
 
 	$PauseActions.offset_left = -430.0
 	$PauseActions.offset_right = 430.0
@@ -181,7 +193,8 @@ func _process(_delta: float) -> void:
 	$PauseActions.visible = session.mouse_released and not modal and not session.guide and not session.down and not session.eli.face_camera.current
 	if $PauseActions.visible:
 		if _load_btn != null:
-			_load_btn.disabled = not SAVE_MANAGER.has_save()
+			_load_btn.disabled = not SAVE_MANAGER.has_save(SAVE_MANAGER.quick_load_path())
+		_autosave_btn.visible = SAVE_MANAGER.has_save() and SAVE_MANAGER.has_save(SAVE_MANAGER.AUTOSAVE_PATH)
 		if _travel_btn != null:
 			_travel_btn.text = "Observatory" if str(session.current_world_path).find("observatory") == -1 else "Blackpine"
 		if _face_btn != null:
@@ -264,7 +277,8 @@ class Overlay extends Control:
 		if session.down:
 			draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.02, 0.015, 0.85))
 			_center_banner(h * 0.5 - 38, "SHE DIDN'T MAKE IT BACK", 22, Color("#e89078"))
-			_center_banner(h * 0.5 + 8, "Press Enter to restart", 15, INK)
+			var retry := "F9 Load saved game   ·   Enter Restart" if SAVE_MANAGER.has_save(SAVE_MANAGER.quick_load_path()) else "Enter Restart"
+			_center_banner(h * 0.5 + 8, retry, 15, INK)
 
 	func _draw_survival_hud(w: float, h: float) -> void:
 		var rules = session.rules
@@ -291,19 +305,26 @@ class Overlay extends Control:
 		_panel(Rect2(16, 84, lead_w, 58))
 		var obj_txt: String = session.destination_name()
 		var lead_txt: String = inv.active_lead_text() if inv != null else ""
-		_write(Vector2(28, 102), "LEAD: %s" % lead_txt, 12, TEAL)
+		var shelter_active: bool = session.shelter_mission_active()
+		if shelter_active:
+			_write(Vector2(28, 102), "RESTORE SHELTER 07", 12, AMBER)
+			_write(Vector2(28, 120), session.shelter_objective_text(), 12, INK)
+			_write(Vector2(28, 136), obj_txt, 10, MUTED)
+		else:
+			_write(Vector2(28, 102), "LEAD: %s" % lead_txt, 12, TEAL)
 		var stealth_col := GREEN if session.stealth_state in ["HIDDEN", "SHELTER"] else (Color("#ff6b57") if session.stealth_state == "LOUD" else AMBER)
 		var dog_info: Dictionary = roster.animals.get("dog", {}) if roster != null else {}
-		_write(Vector2(28, 122), "STEALTH: %s   ·   CLUES %d/%d   ·   RESCUED %d/%d   ·   SCOUT TRUST %d%%" % [
-			session.stealth_state,
-			inv.found_count() if inv != null else 0,
-			inv.clues.size() if inv != null else 6,
-			roster.rescued_count() if roster != null else 1,
-			roster.total_count() if roster != null else 5,
-			int(dog_info.get("trust", 65.0))
-		], 11, stealth_col)
-		if not obj_txt.is_empty() and obj_txt != "Shelter online":
-			_write(Vector2(28, 136), "SHELTER TASK: " + obj_txt, 10, MUTED)
+		if not shelter_active:
+			_write(Vector2(28, 122), "STEALTH: %s   ·   CLUES %d/%d   ·   RESCUED %d/%d   ·   SCOUT TRUST %d%%" % [
+				session.stealth_state,
+				inv.found_count() if inv != null else 0,
+				inv.clues.size() if inv != null else 6,
+				roster.rescued_count() if roster != null else 1,
+				roster.total_count() if roster != null else 5,
+				int(dog_info.get("trust", 65.0))
+			], 11, stealth_col)
+			if not obj_txt.is_empty() and obj_txt != "Shelter online":
+				_write(Vector2(28, 136), "SHELTER TASK: " + obj_txt, 10, MUTED)
 
 		# Bottom-right Weapon & Tool Card
 		var card_w := 284.0
@@ -574,8 +595,10 @@ class MinimapView extends Control:
 				draw_line(bp + Vector2(3.0, -3.0), bp + Vector2(-3.0, 3.0), Color("#ff5b4a"), 1.8)
 
 		# Active navigation path leading back to base (Shelter 07 Hatch)
-		_update_base_path(eli_pos)
-		if _base_path.size() >= 2:
+		var shelter_active: bool = session.shelter_mission_active()
+		if not shelter_active:
+			_update_base_path(eli_pos)
+		if not shelter_active and _base_path.size() >= 2:
 			var mapped := PackedVector2Array()
 			for pt in _base_path:
 				mapped.append(_to_map(pt, origin_xz, scale_px, right, fwd))
@@ -619,6 +642,13 @@ class MinimapView extends Control:
 		# Player directional arrow at center (always facing up as minimap rotates)
 		var c := size * 0.5
 		draw_colored_polygon(PackedVector2Array([c + Vector2(0, -6.0), c + Vector2(4.0, 4.0), c + Vector2(0, 2.2), c + Vector2(-4.0, 4.0)]), INK)
+		var target: Vector3 = session.destination() if shelter_active else Vector3.INF
+		if target.is_finite():
+			var pin := _to_map(Vector2(target.x, target.z), origin_xz, scale_px, right, fwd)
+			pin = c + (pin - c).limit_length(size.x * 0.5 - 12.0)
+			var diamond := PackedVector2Array([pin + Vector2(0, -7), pin + Vector2(7, 0), pin + Vector2(0, 7), pin + Vector2(-7, 0), pin + Vector2(0, -7)])
+			draw_polyline(diamond, Color(0.07, 0.10, 0.08, 0.95), 4.0, true)
+			draw_polyline(diamond, AMBER, 2.0, true)
 
 		# North indicator tick on range ring (text-free)
 		var north_dir := Vector2(Vector2(0, -1).dot(right), -Vector2(0, -1).dot(fwd))

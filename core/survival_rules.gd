@@ -5,7 +5,10 @@ extends RefCounted
 ## SurvivalConfig resource so each world can tune them.
 ## Station ids ("arms", "shed", "water"...) match Interactable.id in the world scene.
 
+enum ShelterStep { INACTIVE, INSPECT, FIND_FILTER, INSTALL_FILTER, COMPLETE }
+
 var config: SurvivalConfig
+var shelter_step := ShelterStep.INACTIVE
 var survivor  ## Needs `equipped` and `torch` properties (the player).
 var medic_bonus := 1.0
 var daylight_solar := true
@@ -43,6 +46,8 @@ var notice_time := 8.0
 
 func _init(settings: SurvivalConfig) -> void:
 	config = settings
+	if config.restore_shelter_07:
+		shelter_step = ShelterStep.INSPECT
 	daylight_solar = settings.daylight_solar
 	day = settings.start_day
 	minutes = settings.start_minutes
@@ -56,7 +61,10 @@ func _init(settings: SurvivalConfig) -> void:
 	hygiene = settings.hygiene
 	feed = settings.feed
 	locker_spare = settings.locker_spare
-	notice = settings.opening_notice
+	notice = "The shelter's water intake has stopped." if config.restore_shelter_07 else settings.opening_notice
+
+func shelter_mission_active() -> bool:
+	return shelter_step in [ShelterStep.INSPECT, ShelterStep.FIND_FILTER, ShelterStep.INSTALL_FILTER]
 
 ## Game minutes that pass per real second right now.
 func clock_rate() -> float:
@@ -78,6 +86,8 @@ func solar_output() -> int:
 	return 0
 
 func intake() -> bool:
+	if shelter_step != ShelterStep.INACTIVE:
+		return shelter_step == ShelterStep.COMPLETE
 	return repaired or day % 3 != 2
 
 func clock() -> String:
@@ -125,9 +135,9 @@ func advance_clock(elapsed: float) -> void:
 func prompt() -> String:
 	match nearest:
 		"arms": return "E  Equip sidearm and take ammo" if not survivor.equipped else "E  Check spare ammunition"
-		"shed": return "E  Search the pump shed"
+		"shed": return "E  Take the spare filter" if shelter_step in [ShelterStep.INSPECT, ShelterStep.FIND_FILTER] else "E  Search the pump shed"
 		"array": return "E  Wipe dust from the panels"
-		"water": return "E  Check the intake"
+		"water": return "E  Install the spare filter" if shelter_step == ShelterStep.INSTALL_FILTER else "E  Check the intake"
 		"charger": return "E  Dock torch     T  Wait for daylight" if daylight_solar else "E  Dock torch     T  Wait for peak sun"
 		"radio": return "E  Transmit" if signal_age < 0 else "E  Listen on shortwave"
 		"meal": return "E  Cook and eat"
@@ -153,7 +163,11 @@ func interact(id: String) -> void:
 			else:
 				say("The supply locker is empty.")
 		"shed":
-			if filter_found or repaired:
+			if shelter_step in [ShelterStep.INSPECT, ShelterStep.FIND_FILTER]:
+				filter_found = true
+				shelter_step = ShelterStep.INSTALL_FILTER
+				say("Spare filter found. Return to the cistern in Shelter 07.")
+			elif filter_found or repaired or shelter_step == ShelterStep.COMPLETE:
 				say("The shelves are empty.")
 			elif not survivor.torch and not peak():
 				say("Too dark to search. Press F to switch on the torch.")
@@ -165,7 +179,17 @@ func interact(id: String) -> void:
 			dust = 8.0
 			say("Panels cleaned. The battery bank gains more power at noon.")
 		"water":
-			if intake():
+			if shelter_step == ShelterStep.INSPECT:
+				shelter_step = ShelterStep.FIND_FILTER
+				say("The filter is clogged. There's a spare in the Pump Shed.")
+			elif shelter_step == ShelterStep.FIND_FILTER:
+				say("Find the spare filter at the Pump Shed.")
+			elif shelter_step == ShelterStep.INSTALL_FILTER:
+				filter_found = false
+				shelter_step = ShelterStep.COMPLETE
+				water = minf(water + 8, 60)
+				say("Shelter 07 restored. The intake is flowing again.")
+			elif intake():
 				say("Intake flowing. Stored water %d L." % int(water))
 			elif not filter_found:
 				say("The intake is dry. Look for a spare filter at the pump shed.")

@@ -2,6 +2,8 @@ class_name SurvivalConfig
 extends Resource
 ## Tunable survival numbers for a world. Each world can point at its own .tres.
 
+@export var restore_shelter_07 := false
+
 @export_group("Clock (minutes of the day)")
 @export var dawn := 360.0
 @export var dusk := 1090.0

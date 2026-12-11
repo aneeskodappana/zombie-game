@@ -127,7 +127,10 @@ func _refresh() -> void:
 	for i in range(_tab_buttons.size()):
 		_tab_buttons[i].modulate = AMBER if i == _tab else Color.WHITE
 
-	_feedback_label.text = _feedback_text if not _feedback_text.is_empty() else ("Active Lead: " + inv.active_lead_text())
+	var active_lead: String = inv.active_lead_text()
+	if session.shelter_mission_active():
+		active_lead = session.shelter_objective_text()
+	_feedback_label.text = _feedback_text if not _feedback_text.is_empty() else ("Active Lead: " + active_lead)
 	_feedback_label.add_theme_color_override("font_color", _feedback_color if not _feedback_text.is_empty() else TEAL)
 
 	for child in _body_box.get_children():

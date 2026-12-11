@@ -119,10 +119,12 @@ const BUNKER_WALL_H := 4.35
 const UTILITY_WALL_H := 4.30
 const HATCH_TOP := Vector3(0, 1.1, -5.95)
 const HATCH_EXIT := Vector3(0, 3.6, -12.85)
+const MAIN_HALL_DOOR := Vector3(0, 1.0, 0.92)
 const UPPER_STAIRS := Vector3(0, 1, 5.06)
 const LOWER_STAIRS := Vector3(0, -0.59, 8.9)
 
 var locker_ammo_display: Node3D
+var _spare_filter: MeshInstance3D
 var ammo_display: Node3D
 var ammo_collected := false
 var tower_ammo_display: Node3D
@@ -1029,6 +1031,11 @@ func _surface() -> void:
 		"style": "kerala_teak",
 		"swing_into_neg_z": true,
 	})
+	if survival != null and survival.restore_shelter_07:
+		var filter_at := marker(^"Stations/Shed").position
+		var shelf_y := surface_height(filter_at.x, filter_at.z) + 0.58
+		box(Vector3(filter_at.x, shelf_y, filter_at.z), Vector3(0.68, 0.10, 0.46), material.teak)
+		_spare_filter = cylinder(Vector3(filter_at.x, shelf_y + 0.19, filter_at.z), 0.105, 0.28, material.brushed_steel)
 	KERALA.build_laterite_well(self, self, Vector3(-14.8, surface_height(-14.8, -22.6), -22.6))
 	for x in [6.35, 9.75, 13.15]:
 		_solar_panel(Vector3(x, 3.15, -22.0))
@@ -2571,11 +2578,26 @@ func prompt_for(id: StringName, session) -> String:
 		return "E  Travel north to Mountain Observatory"
 	return ""
 
-## Leads the player through the opening objectives: sidearm, filter, water, radio.
+## Route the shelter mission through the connecting stairs and front door.
 func objective_target(session) -> Vector3:
 	var rules = session.rules
 	var at: Vector3 = session.eli.position
 	var outdoors := is_outdoors(at)
+	match rules.shelter_step:
+		SurvivalRules.ShelterStep.INSPECT, SurvivalRules.ShelterStep.INSTALL_FILTER:
+			if outdoors:
+				return HATCH_EXIT
+			if at.z < MAIN_HALL_DOOR.z:
+				return MAIN_HALL_DOOR
+			return LOWER_STAIRS if at.y > -1.48 else point(&"water")
+		SurvivalRules.ShelterStep.FIND_FILTER:
+			if outdoors:
+				return point(&"shed")
+			if at.y < -0.06:
+				return UPPER_STAIRS
+			return MAIN_HALL_DOOR if at.z > MAIN_HALL_DOOR.z else HATCH_EXIT
+		SurvivalRules.ShelterStep.COMPLETE:
+			return Vector3.INF
 	if not session.eli.equipped:
 		return UPPER_STAIRS if at.y > -0.9 else point(&"arms")
 	if not rules.filter_found and not rules.intake():
@@ -2594,8 +2616,10 @@ func objective_name(session) -> String:
 		return "Shelter online"
 	if target == UPPER_STAIRS or target == LOWER_STAIRS:
 		return "Utility stairs"
+	if target == MAIN_HALL_DOOR:
+		return "Main Hall door"
 	if target == HATCH_TOP or target == HATCH_EXIT:
-		return "Hatch"
+		return "Shelter front door"
 	for id in interactables:
 		if target == point(id):
 			return point_name(id)
@@ -4106,6 +4130,10 @@ func _update_clues_and_rescues(delta: float) -> void:
 	var session := get_parent()
 	if session == null:
 		return
+	if is_instance_valid(_spare_filter):
+		var rules := session.get("rules") as SurvivalRules
+		if rules != null:
+			_spare_filter.visible = rules.shelter_step in [SurvivalRules.ShelterStep.INSPECT, SurvivalRules.ShelterStep.FIND_FILTER]
 	var eli = session.get("eli")
 	var player_pos: Vector3 = eli.global_position if is_instance_valid(eli) else Vector3.ZERO
 	for r in _rescue_animals:

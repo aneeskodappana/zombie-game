@@ -5,9 +5,13 @@ extends RefCounted
 ## companion rescues, human ally, active world scene, and world state.
 
 const SAVE_PATH := "user://savegame.json"
+const AUTOSAVE_PATH := "user://shelter_autosave.json"
 
 static func has_save(path := SAVE_PATH) -> bool:
 	return FileAccess.file_exists(path)
+
+static func quick_load_path() -> String:
+	return SAVE_PATH if has_save() else AUTOSAVE_PATH
 
 static func save_game(session, path := SAVE_PATH) -> String:
 	if session == null or session.rules == null or session.world == null:
@@ -65,7 +69,7 @@ static func save_game(session, path := SAVE_PATH) -> String:
 		world_state["beacon_activated"] = bool(w.get("_beacon_activated"))
 
 	var data := {
-		"version": 1,
+		"version": 2,
 		"world_path": str(session.current_world_path),
 		"rules": {
 			"day": int(r.day),
@@ -86,6 +90,7 @@ static func save_game(session, path := SAVE_PATH) -> String:
 			"feed": int(r.feed),
 			"repaired": bool(r.repaired),
 			"filter_found": bool(r.filter_found),
+			"shelter_step": int(r.shelter_step),
 			"heard": bool(r.heard),
 			"signal_age": float(r.signal_age),
 			"locker_spare": int(r.locker_spare),
@@ -124,13 +129,19 @@ static func save_game(session, path := SAVE_PATH) -> String:
 		"world_state": world_state,
 	}
 
-	if path == SAVE_PATH:
-		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://"))
-	var f := FileAccess.open(path, FileAccess.WRITE)
+	var temp_path := path + ".tmp"
+	var f := FileAccess.open(temp_path, FileAccess.WRITE)
 	if f == null:
 		return "Failed to open save file for writing."
 	f.store_string(JSON.stringify(data, "\t"))
+	f.flush()
+	var write_error := f.get_error()
 	f.close()
+	if write_error != OK or DirAccess.rename_absolute(temp_path, path) != OK:
+		DirAccess.remove_absolute(temp_path)
+		return "Could not save the game."
+	if path == AUTOSAVE_PATH:
+		return "Checkpoint autosaved."
 	return "Game saved (Day %02d · %s)." % [r.day, r.clock()]
 
 static func load_game(session, path := SAVE_PATH) -> String:
@@ -154,6 +165,15 @@ static func load_game(session, path := SAVE_PATH) -> String:
 	var r = session.rules
 	for key in r_data:
 		r.set(key, r_data[key])
+	if not r_data.has("shelter_step"):
+		r.shelter_step = SurvivalRules.ShelterStep.INACTIVE
+		if r.config.restore_shelter_07:
+			if r.repaired:
+				r.shelter_step = SurvivalRules.ShelterStep.COMPLETE
+			elif r.filter_found:
+				r.shelter_step = SurvivalRules.ShelterStep.INSTALL_FILTER
+			else:
+				r.shelter_step = SurvivalRules.ShelterStep.INSPECT
 
 	var inv_data: Dictionary = data.get("investigation", {})
 	var inv = session.investigation

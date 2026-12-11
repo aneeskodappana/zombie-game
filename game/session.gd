@@ -14,6 +14,7 @@ const RESCUE_ANIMAL_SCRIPT := preload("res://actors/wildlife/rescue_animal.gd")
 const HUMAN_ALLY_SCRIPT := preload("res://actors/companion/human_ally.gd")
 const SURVIVOR_NPC_SCRIPT := preload("res://actors/companion/survivor_npc.gd")
 const SAVE_MANAGER := preload("res://core/save_manager.gd")
+const SHED_SHAMBLER := preload("res://actors/enemies/data/shambler.tres")
 
 ## The world to play. Swap this for another world scene to change levels.
 @export var world_scene: PackedScene = preload("res://worlds/blackpine/blackpine.tscn")
@@ -35,6 +36,8 @@ var world: World
 var rules: SurvivalRules
 var roster: RefCounted
 var investigation: RefCounted
+var _shed_patrol: Enemy
+var _shed_patrol_started := false
 var guide := false
 var down := false
 var mouse_released := false
@@ -209,7 +212,7 @@ func _input(event: InputEvent) -> void:
 		rules.say(SAVE_MANAGER.save_game(self))
 		get_viewport().set_input_as_handled()
 	elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F9:
-		rules.say(SAVE_MANAGER.load_game(self))
+		rules.say(SAVE_MANAGER.load_game(self, SAVE_MANAGER.quick_load_path()))
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("journal") and not down and not guide and not eli.face_camera.current:
 		if has_node("HUD") and $HUD.has_method("toggle_journal"):
@@ -367,7 +370,12 @@ func _physics_process(delta: float) -> void:
 		elif eligible == &"stealth_takedown":
 			_perform_stealth_takedown()
 		elif not world.try_interact(eligible, self):
+			var shelter_was_active := rules.shelter_mission_active()
 			rules.interact(eligible)
+			if shelter_was_active and rules.shelter_step == SurvivalRules.ShelterStep.COMPLETE:
+				var completion := rules.notice
+				var save_notice := SAVE_MANAGER.save_game(self, SAVE_MANAGER.AUTOSAVE_PATH)
+				rules.say("%s %s" % [completion, save_notice])
 	if Input.is_action_just_pressed("torch"):
 		if rules.torch_charge > 0:
 			eli.torch = not eli.torch
@@ -968,6 +976,17 @@ func _update_patrol(delta: float) -> void:
 	session_elapsed += delta
 	var outdoors_now: bool = world.is_outdoors(eli.global_position)
 	var exposed: bool = world.is_exposed(eli.global_position) or (outdoors_now and world.is_gate_open())
+	if outdoors_now and shelter_mission_active() and not _shed_patrol_started:
+		var shed := world.point(&"shed")
+		if eli.global_position.distance_to(shed) < 19.0:
+			var spawn := Vector3(-5.6, world.surface_height(-5.6, -24.3) + 0.04, -24.3)
+			var scout_enemy := SHED_SHAMBLER.duplicate() as EnemyData
+			scout_enemy.speed_range = Vector2(0.72, 0.92)
+			scout_enemy.notice_range = Vector2(6.0, 8.0)
+			scout_enemy.damage = 4.0
+			_shed_patrol = _spawn_enemy(scout_enemy, spawn)
+			_shed_patrol_started = true
+			rules.say("Infected near the shed. Sneak (C) or throw a decoy (Q).")
 	if outdoors_now and not _initial_distant_spawned:
 		_initial_distant_spawned = true
 		for _i in range(2):
@@ -1011,9 +1030,11 @@ func _update_patrol(delta: float) -> void:
 	for walker in zombies.duplicate():
 		if not is_instance_valid(walker):
 			continue
-		var siege_point: Vector3 = Vector3.INF if exposed else world.fence_approach_point(eli.global_position, walker.bias)
-		var landed: bool = walker.step(delta, eli.global_position, exposed, noisy, torch_on, sneaking, siege_point, cruiser, sight_mult, is_night, hearing_mult)
-		if exposed and walker.alert:
+		var shed_patrol: bool = walker == _shed_patrol
+		var can_pursue := exposed or (shed_patrol and outdoors_now)
+		var siege_point: Vector3 = Vector3.INF if can_pursue or shed_patrol else world.fence_approach_point(eli.global_position, walker.bias)
+		var landed: bool = walker.step(delta, eli.global_position, can_pursue, noisy, torch_on, sneaking, siege_point, cruiser, sight_mult, is_night, hearing_mult)
+		if can_pursue and walker.alert:
 			threat_distance = minf(threat_distance, walker.position.distance_to(eli.position))
 		if landed and hit_timer <= 0.0:
 			hit_timer = rules.config.hit_protection_seconds
@@ -1078,7 +1099,7 @@ func _spawn_distant_enemy() -> void:
 			_spawn_enemy(kind, ground.position + Vector3.UP * 0.035)
 			return
 
-func _spawn_enemy(kind: EnemyData, spawn: Vector3) -> void:
+func _spawn_enemy(kind: EnemyData, spawn: Vector3) -> Enemy:
 	var walker := Enemy.new()
 	walker.data = kind
 	walker.breath_audio = feedback.growl
@@ -1088,8 +1109,19 @@ func _spawn_enemy(kind: EnemyData, spawn: Vector3) -> void:
 	walker.died.connect(_on_enemy_died.bind(walker))
 	add_child(walker)
 	zombies.append(walker)
+	return walker
 
 # --- HUD helpers ---------------------------------------------------------------
+
+func shelter_mission_active() -> bool:
+	return world.survival != null and world.survival.restore_shelter_07 and rules.shelter_mission_active()
+
+func shelter_objective_text() -> String:
+	match rules.shelter_step:
+		SurvivalRules.ShelterStep.INSPECT: return "Inspect the water cistern in the utility room."
+		SurvivalRules.ShelterStep.FIND_FILTER: return "Find the spare filter in the Pump Shed."
+		SurvivalRules.ShelterStep.INSTALL_FILTER: return "Return to Shelter 07 and install the filter."
+		_: return ""
 
 func destination() -> Vector3:
 	return world.objective_target(self)
@@ -1361,6 +1393,8 @@ func switch_world(scene_path: String, notice_msg := "") -> void:
 		if is_instance_valid(z):
 			z.queue_free()
 	zombies.clear()
+	_shed_patrol = null
+	_shed_patrol_started = false
 	if is_instance_valid(world):
 		remove_child(world)
 		world.queue_free()
