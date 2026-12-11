@@ -15,6 +15,7 @@ const HUMAN_ALLY_SCRIPT := preload("res://actors/companion/human_ally.gd")
 const SURVIVOR_NPC_SCRIPT := preload("res://actors/companion/survivor_npc.gd")
 const SAVE_MANAGER := preload("res://core/save_manager.gd")
 const SHED_SHAMBLER := preload("res://actors/enemies/data/shambler.tres")
+const BLACKPINE_PATH := "res://worlds/blackpine/blackpine.tscn"
 
 ## The world to play. Swap this for another world scene to change levels.
 @export var world_scene: PackedScene = preload("res://worlds/blackpine/blackpine.tscn")
@@ -38,6 +39,7 @@ var roster: RefCounted
 var investigation: RefCounted
 var _shed_patrol: Enemy
 var _shed_patrol_started := false
+var _relay_patrol_started := false
 var guide := false
 var down := false
 var mouse_released := false
@@ -89,7 +91,7 @@ var copilot_cockpit := false
 var copilot_camera: Camera3D
 var _copilot_yaw := 0.0
 var _copilot_pitch := -0.18
-var current_world_path := "res://worlds/blackpine/blackpine.tscn"
+var current_world_path := BLACKPINE_PATH
 var _stealth_target: Enemy = null
 var cine_camera: Camera3D
 var cine_active := false
@@ -805,6 +807,7 @@ func _update_interaction() -> void:
 	if rules.shelter_step in [SurvivalRules.ShelterStep.INSTALL_FILTER, SurvivalRules.ShelterStep.COMPLETE]:
 		points.erase(&"shed")
 	var seeking_transit_log: bool = convoy_mission_active() and investigation.convoy_step() == InvestigationManager.ConvoyStep.CHECKPOINT
+	var seeking_relay_sample: bool = relay_mission_active() and investigation.relay_step() == InvestigationManager.RelayStep.RECOVER
 	if world.is_outdoors(body_pos) and cruiser != null and not cruiser.destroyed:
 		points[&"cruiser"] = cruiser.closest_entry_point(from)
 	if is_instance_valid(ally) and not driving():
@@ -850,7 +853,7 @@ func _update_interaction() -> void:
 		if not obstruction.is_empty() and from.distance_to(obstruction.position) < distance - 0.30:
 			continue
 		var score := flat_dist - aim_dot * 0.45
-		if seeking_transit_log and station == &"clue_checkpoint_log" and aim_dot >= 0.55:
+		if aim_dot >= 0.55 and ((seeking_transit_log and station == &"clue_checkpoint_log") or (seeking_relay_sample and station == &"clue_relay_sample")):
 			score -= 1.25
 		if score < best_score:
 			best_score = score
@@ -995,6 +998,14 @@ func _update_patrol(delta: float) -> void:
 		_initial_distant_spawned = true
 		for _i in range(2):
 			_spawn_distant_enemy()
+	if exposed and not _relay_patrol_started and relay_mission_active() and investigation.relay_step() == InvestigationManager.RelayStep.RECOVER:
+		var relay_guard := world.marker(^"RelayGuardStart")
+		if relay_guard != null and eli.global_position.distance_to(relay_guard.global_position) < 30.0:
+			var at := relay_guard.global_position
+			at.y = world.surface_height(at.x, at.z) + 0.04
+			_spawn_enemy(SHED_SHAMBLER, at)
+			_relay_patrol_started = true
+			rules.say("Infected at North Relay. Keep low or draw it away.")
 	if exposed and spawned_day != rules.day:
 		spawned_day = rules.day
 		var sites := world.wave_sites()
@@ -1118,15 +1129,26 @@ func _spawn_enemy(kind: EnemyData, spawn: Vector3) -> Enemy:
 # --- HUD helpers ---------------------------------------------------------------
 
 func shelter_mission_active() -> bool:
-	return world.survival != null and world.survival.restore_shelter_07 and rules.shelter_mission_active()
+	return _in_blackpine_campaign() and rules.shelter_mission_active()
 
 func convoy_mission_active() -> bool:
-	return world.survival != null and world.survival.restore_shelter_07 and rules.shelter_step == SurvivalRules.ShelterStep.COMPLETE and investigation.convoy_step() != InvestigationManager.ConvoyStep.COMPLETE
+	return _in_blackpine_campaign() and rules.shelter_step == SurvivalRules.ShelterStep.COMPLETE and investigation.convoy_step() != InvestigationManager.ConvoyStep.COMPLETE
+
+func relay_mission_active() -> bool:
+	return _in_blackpine_campaign() and rules.shelter_step == SurvivalRules.ShelterStep.COMPLETE and investigation.convoy_step() == InvestigationManager.ConvoyStep.COMPLETE and investigation.relay_step() != InvestigationManager.RelayStep.COMPLETE
+
+func can_travel_to_observatory() -> bool:
+	return not _in_blackpine_campaign() or (rules.shelter_step == SurvivalRules.ShelterStep.COMPLETE and investigation.convoy_step() == InvestigationManager.ConvoyStep.COMPLETE and investigation.relay_step() == InvestigationManager.RelayStep.COMPLETE)
+
+func _in_blackpine_campaign() -> bool:
+	return current_world_path == BLACKPINE_PATH and world.survival != null and world.survival.restore_shelter_07
 
 func mission_title() -> String:
 	if shelter_mission_active():
 		return "Restore Shelter 07"
-	return "Follow Convoy 4" if convoy_mission_active() else ""
+	if convoy_mission_active():
+		return "Follow Convoy 4"
+	return "Recover the Sample" if relay_mission_active() else ""
 
 func mission_objective_text() -> String:
 	if convoy_mission_active():
@@ -1135,6 +1157,11 @@ func mission_objective_text() -> String:
 			InvestigationManager.ConvoyStep.MANIFEST: return "Use UV (U) to read the Pump Shed manifest."
 			InvestigationManager.ConvoyStep.CONNECT: return "Link the tape and manifest in the journal (J)."
 			InvestigationManager.ConvoyStep.CHECKPOINT: return "Find the transit log at Checkpoint 07."
+	if relay_mission_active():
+		match investigation.relay_step():
+			InvestigationManager.RelayStep.RECOVER: return "Follow Highway 7 to North Relay and recover the vial."
+			InvestigationManager.RelayStep.RETREAT: return "Fall back to the pullout and secure the sample."
+			InvestigationManager.RelayStep.CONNECT: return "Link the transit log and sample in the journal (J)."
 	match rules.shelter_step:
 		SurvivalRules.ShelterStep.INSPECT: return "Inspect the water cistern in the utility room."
 		SurvivalRules.ShelterStep.FIND_FILTER: return "Find the spare filter in the Pump Shed."
@@ -1293,21 +1320,41 @@ func interact_clue(cid: String) -> void:
 			_complete_convoy_mission()
 		elif convoy_was_active and cid == "radio_tape":
 			rules.say("Tape: Convoy 4 stalled on Highway 7. The manifest is in the Pump Shed.")
+		elif relay_mission_active() and cid == "relay_sample":
+			rules.say("Chrysalis vial recovered. Fall back to the relay pullout.")
 		else:
 			rules.say("Clue logged: %s (+8 Salvage). Press J for Evidence Board." % found.title)
 
 func link_evidence(clue_a: String, clue_b: String) -> Dictionary:
 	var convoy_was_active := convoy_mission_active()
+	var relay_was_active := relay_mission_active()
 	var result: Dictionary = investigation.try_deduce(clue_a, clue_b)
 	if result.ok:
 		if convoy_was_active and not convoy_mission_active():
 			_complete_convoy_mission()
+		elif relay_was_active and not relay_mission_active():
+			_complete_relay_mission()
 		else:
 			rules.say("Deduction solved: %s (+%d Salvage)" % [result.title, int(result.salvage)])
 	return result
 
 func _complete_convoy_mission() -> void:
-	_save_mission_checkpoint("Follow Convoy 4 complete. The transit log points to North Relay.")
+	var message := "Follow Convoy 4 complete. The transit log points to North Relay."
+	if relay_mission_active():
+		message = "Follow Convoy 4 complete. Recover the Sample started."
+	_save_mission_checkpoint(message)
+
+func secure_relay_sample() -> void:
+	if not relay_mission_active() or investigation.relay_step() != InvestigationManager.RelayStep.RETREAT:
+		return
+	investigation.relay_sample_secured = true
+	if investigation.relay_step() == InvestigationManager.RelayStep.COMPLETE:
+		_complete_relay_mission()
+	else:
+		rules.say("Vial secured. Link the sample and transit log in the Evidence Board (J).")
+
+func _complete_relay_mission() -> void:
+	_save_mission_checkpoint("Sample recovered. The north pass to Mountain Observatory is open.")
 
 func interact_rescue_animal(r: Node3D) -> void:
 	if not bool(r.get("rescued")):
@@ -1438,6 +1485,7 @@ func switch_world(scene_path: String, notice_msg := "") -> void:
 	zombies.clear()
 	_shed_patrol = null
 	_shed_patrol_started = false
+	_relay_patrol_started = false
 	if is_instance_valid(world):
 		remove_child(world)
 		world.queue_free()

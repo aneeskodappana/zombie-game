@@ -78,6 +78,8 @@ func _ready() -> void:
 		var s = get_parent()
 		var to_obs: bool = str(s.current_world_path).find("observatory") == -1
 		if to_obs:
+			if not s.can_travel_to_observatory():
+				return
 			s.switch_world("res://worlds/observatory/observatory.tscn", "Fast-traveled to Mountain Observatory.")
 		else:
 			s.switch_world("res://worlds/blackpine/blackpine.tscn", "Fast-traveled to Blackpine Ridge.")
@@ -197,6 +199,8 @@ func _process(_delta: float) -> void:
 		_autosave_btn.visible = SAVE_MANAGER.has_save() and SAVE_MANAGER.has_save(SAVE_MANAGER.AUTOSAVE_PATH)
 		if _travel_btn != null:
 			_travel_btn.text = "Observatory" if str(session.current_world_path).find("observatory") == -1 else "Blackpine"
+			_travel_btn.disabled = not session.can_travel_to_observatory()
+			_travel_btn.tooltip_text = "Complete Recover the Sample to open the north pass." if _travel_btn.disabled else ""
 		if _face_btn != null:
 			_face_btn.disabled = session.driving()
 	var view_size := get_viewport().get_visible_rect().size

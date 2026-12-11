@@ -52,6 +52,9 @@ rotation = Vector3(0, 0.75, 0)
 position = Vector3(0.38, -1.62, 11.1)
 rotation = Vector3(0, -1.7, 0)
 
+[node name="RelayGuardStart" type="Marker3D" parent="."]
+position = Vector3(-15.2, 0, -331.0)
+
 [node name="WaveSites" type="Node3D" parent="."]
 
 [node name="Site1" type="Marker3D" parent="WaveSites"]

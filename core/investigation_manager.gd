@@ -4,6 +4,7 @@ extends RefCounted
 ## evidence board deductions, active leads, and research salvage.
 
 enum ConvoyStep { TAPE, MANIFEST, CONNECT, CHECKPOINT, COMPLETE }
+enum RelayStep { RECOVER, RETREAT, CONNECT, COMPLETE }
 
 const CLUE_ORDER := [
 	"radio_tape",
@@ -19,6 +20,7 @@ var deductions: Array[Dictionary] = []
 var photos: Array[Dictionary] = []
 var salvage := 15
 var sample_analyzed := false
+var relay_sample_secured := false
 
 func _init() -> void:
 	clues = {
@@ -149,6 +151,13 @@ func convoy_step() -> ConvoyStep:
 	if not clues["checkpoint_log"].found:
 		return ConvoyStep.CHECKPOINT
 	return ConvoyStep.COMPLETE
+
+func relay_step() -> RelayStep:
+	if not clues["relay_sample"].found:
+		return RelayStep.RECOVER
+	if not relay_sample_secured:
+		return RelayStep.RETREAT
+	return RelayStep.COMPLETE if has_deduction("chrysalis_origin") else RelayStep.CONNECT
 
 func try_deduce(clue_a: String, clue_b: String) -> Dictionary:
 	if clue_a == clue_b or clue_a.is_empty() or clue_b.is_empty():

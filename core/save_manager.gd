@@ -115,6 +115,7 @@ static func save_game(session, path := SAVE_PATH) -> String:
 		"investigation": {
 			"salvage": int(inv.salvage) if inv != null else 15,
 			"sample_analyzed": bool(inv.sample_analyzed) if inv != null else false,
+			"relay_sample_secured": bool(inv.relay_sample_secured) if inv != null else false,
 			"clues_found": clues_found,
 			"solved_deductions": solved_ids,
 			"photos": inv.photos.duplicate(true) if inv != null else [],
@@ -189,6 +190,7 @@ static func load_game(session, path := SAVE_PATH) -> String:
 		var sd: Array = inv_data.get("solved_deductions", [])
 		for d: Dictionary in inv.deductions:
 			d["solved"] = str(d.get("id", "")) in sd
+		inv.relay_sample_secured = bool(inv_data.get("relay_sample_secured", inv.has_deduction("chrysalis_origin")))
 		inv.photos.clear()
 		for ph in inv_data.get("photos", []):
 			if ph is Dictionary:

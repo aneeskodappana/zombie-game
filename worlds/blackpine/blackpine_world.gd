@@ -123,6 +123,13 @@ const MAIN_HALL_DOOR := Vector3(0, 1.0, 0.92)
 const RADIO_ROOM_DOOR := Vector3(11.2, 1.0, 0.92)
 const CHECKPOINT_APPROACH := Vector2(0.0, -57.0)
 const CHECKPOINT_ENTRY := Vector2(-9.35, -57.5)
+const RELAY_ROAD_START := Vector2(0.0, -66.0)
+const RELAY_DETOUR_START := Vector2(2.3, -136.0)
+const RELAY_DETOUR_END := Vector2(2.3, -151.0)
+const RELAY_ROAD_RETURN := Vector2(-3.6, -171.0)
+const RELAY_TURNOFF := Vector2(-12.6, -319.0)
+const RELAY_PULLOUT := Vector2(-9.6, -298.0)
+const RELAY_PULLOUT_ENTRY := Vector2(-7.45, -298.25)
 const UPPER_STAIRS := Vector3(0, 1, 5.06)
 const LOWER_STAIRS := Vector3(0, -0.59, 8.9)
 
@@ -2427,6 +2434,8 @@ func dynamic_points(session) -> Dictionary:
 			result[StringName("rescue_" + r.animal_id)] = r.global_position + Vector3.UP * 0.45
 	if session != null and is_instance_valid(session.dog) and not session.dog.dead:
 		result[&"companion_care"] = session.dog.global_position + Vector3.UP * 0.55
+	if session != null and session.relay_mission_active() and session.investigation.relay_step() == InvestigationManager.RelayStep.RETREAT:
+		result[&"secure_relay_sample"] = _surface_point(RELAY_PULLOUT) + Vector3.UP
 	result[&"travel_observatory"] = Vector3(0.0, surface_height(0.0, -542.0) + 1.0, -542.0)
 	return result
 
@@ -2537,7 +2546,13 @@ func try_interact(id: StringName, session) -> bool:
 		locker_ammo_display.visible = session.rules.locker_spare > 0
 		return true
 	if id == &"travel_observatory":
-		session.switch_world("res://worlds/observatory/observatory.tscn", "Ascended north pass to Mountain Observatory.")
+		if session.can_travel_to_observatory():
+			session.switch_world("res://worlds/observatory/observatory.tscn", "Ascended north pass to Mountain Observatory.")
+		else:
+			session.rules.say("The north pass opens after Recover the Sample.")
+		return true
+	if id == &"secure_relay_sample":
+		session.secure_relay_sample()
 		return true
 	return false
 
@@ -2560,6 +2575,8 @@ func prompt_for(id: StringName, session) -> String:
 		if not c.is_empty():
 			if cid == "radio_tape":
 				return "E  Play the Convoy 4 tape"
+			if cid == "relay_sample":
+				return "E  Recover the sealed Chrysalis vial"
 			if bool(c.requires_uv) and not (session.eli.torch and session.eli.uv_mode):
 				return "E  Inspect %s  (Press U for UV Light)" % c.title
 			return "E  Inspect clue: %s" % c.title
@@ -2587,7 +2604,9 @@ func prompt_for(id: StringName, session) -> String:
 	if id in [&"north_relay_cache", &"west_outpost_cache", &"east_tower_cache"]:
 		return "E  Search outpost supply crate"
 	if id == &"travel_observatory":
-		return "E  Travel north to Mountain Observatory"
+		return "E  Travel north to Mountain Observatory" if session.can_travel_to_observatory() else "North pass locked · Recover the Sample"
+	if id == &"secure_relay_sample":
+		return "E  Secure the Chrysalis sample"
 	return ""
 
 ## Route the shelter mission through the connecting stairs and front door.
@@ -2609,7 +2628,9 @@ func objective_target(session) -> Vector3:
 				return UPPER_STAIRS
 			return MAIN_HALL_DOOR if at.z > MAIN_HALL_DOOR.z else HATCH_EXIT
 		SurvivalRules.ShelterStep.COMPLETE:
-			return _convoy_target(session, at, outdoors) if session.convoy_mission_active() else Vector3.INF
+			if session.convoy_mission_active():
+				return _convoy_target(session, at, outdoors)
+			return _relay_target(session, at, outdoors) if session.relay_mission_active() else Vector3.INF
 	if not session.eli.equipped:
 		return UPPER_STAIRS if at.y > -0.9 else point(&"arms")
 	if not rules.filter_found and not rules.intake():
@@ -2636,11 +2657,7 @@ func _convoy_target(session, at: Vector3, outdoors: bool) -> Vector3:
 			return _clue_nodes["radio_tape"].global_position
 		return MAIN_HALL_DOOR if at.z < MAIN_HALL_DOOR.z else RADIO_ROOM_DOOR
 	if not outdoors:
-		if at.y < -0.06:
-			return UPPER_STAIRS
-		if in_radio_room:
-			return RADIO_ROOM_DOOR
-		return MAIN_HALL_DOOR if at.z > MAIN_HALL_DOOR.z else HATCH_EXIT
+		return _exit_shelter_target(at)
 	if step == InvestigationManager.ConvoyStep.MANIFEST:
 		return _clue_nodes["uv_manifest"].global_position
 	if at.z >= FENCE_LINE:
@@ -2650,10 +2667,50 @@ func _convoy_target(session, at: Vector3, outdoors: bool) -> Vector3:
 		return Vector3(waypoint.x, surface_height(waypoint.x, waypoint.y), waypoint.y)
 	return _clue_nodes["checkpoint_log"].global_position
 
+func _exit_shelter_target(at: Vector3) -> Vector3:
+	if at.y < -0.06:
+		return UPPER_STAIRS
+	if at.x > 9.3 and at.z < RADIO_ROOM_DOOR.z:
+		return RADIO_ROOM_DOOR
+	return MAIN_HALL_DOOR if at.z > MAIN_HALL_DOOR.z else HATCH_EXIT
+
+func _surface_point(at: Vector2) -> Vector3:
+	return Vector3(at.x, surface_height(at.x, at.y), at.y)
+
+func _relay_target(session, at: Vector3, outdoors: bool) -> Vector3:
+	var step: int = session.investigation.relay_step()
+	if step == InvestigationManager.RelayStep.CONNECT:
+		return Vector3.INF
+	if step == InvestigationManager.RelayStep.RETREAT and at.z < -285.0:
+		if at.z < -298.5 and at.x < -7.7:
+			return _surface_point(RELAY_PULLOUT_ENTRY)
+		return _surface_point(RELAY_PULLOUT) + Vector3.UP
+	if not outdoors:
+		return _exit_shelter_target(at)
+	if at.z >= FENCE_LINE:
+		return gate_center
+	if at.z > -65.4:
+		if at.x < -8.5 and at.z < -57.7 and at.z > -61.0:
+			return _surface_point(CHECKPOINT_ENTRY)
+		if at.x < -1.5 and at.z >= -57.7:
+			return _surface_point(CHECKPOINT_APPROACH)
+		return _surface_point(RELAY_ROAD_START)
+	if at.z > -135.5:
+		return _surface_point(RELAY_DETOUR_START)
+	if at.z > -150.4:
+		return _surface_point(RELAY_DETOUR_END)
+	if at.z > -170.4:
+		return _surface_point(RELAY_ROAD_RETURN)
+	if step == InvestigationManager.RelayStep.RETREAT:
+		return _surface_point(RELAY_PULLOUT) + Vector3.UP
+	if at.z > -318.0:
+		return _surface_point(RELAY_TURNOFF)
+	return _clue_nodes["relay_sample"].global_position
+
 func objective_name(session) -> String:
 	var target := objective_target(session)
 	if target == Vector3.INF:
-		return "Evidence Board" if session.convoy_mission_active() else "Shelter online"
+		return "Evidence Board" if session.convoy_mission_active() or session.relay_mission_active() else "Shelter online"
 	if target == UPPER_STAIRS or target == LOWER_STAIRS:
 		return "Utility stairs"
 	if target == MAIN_HALL_DOOR:
@@ -2673,6 +2730,15 @@ func objective_name(session) -> String:
 			InvestigationManager.ConvoyStep.TAPE: return "Shortwave console"
 			InvestigationManager.ConvoyStep.MANIFEST: return "Pump Shed"
 			InvestigationManager.ConvoyStep.CHECKPOINT: return "Checkpoint 07 guardhouse"
+	if session.relay_mission_active():
+		var waypoint := Vector2(target.x, target.z)
+		if waypoint in [RELAY_PULLOUT, RELAY_PULLOUT_ENTRY]:
+			return "Relay pullout"
+		if waypoint in [RELAY_DETOUR_START, RELAY_DETOUR_END]:
+			return "Roadblock · East shoulder"
+		if waypoint in [RELAY_ROAD_START, RELAY_ROAD_RETURN, RELAY_TURNOFF]:
+			return "Highway 7"
+		return "North Relay"
 	for id in interactables:
 		if target == point(id):
 			return point_name(id)
@@ -3845,8 +3911,18 @@ func _build_random_objects() -> void:
 		_lamp(Vector3(-1.1, 1.85, 0.0), Color("#ffb868"), 9.0, 0.0, out_node)
 		box(Vector3(-1.1, 0.95, 0.0), Vector3(0.14, 1.9, 0.14), material.wood, out_node, true)
 		_sign(camp.title, Vector3(0.0, 1.32, 0.45), 0.0, 22, out_node)
-		_cache_displays[camp.id] = _ammo_carton(cpos + Vector3(0.0, 0.98, 0.0))
+		var supply_at := cpos + Vector3(0.0, 0.98, 0.0)
+		if camp.id == &"north_relay_cache":
+			supply_at = _surface_point(Vector2(-20.5, -325.6)) + Vector3.UP * 0.18
+			box(Vector3(0, 0.85, -1.15), Vector3(3.3, 1.7, 0.20), material.concrete, out_node, true)
+			box(Vector3(-1.58, 0.85, -0.55), Vector3(0.20, 1.7, 1.25), material.concrete, out_node, true)
+		_cache_displays[camp.id] = _ammo_carton(supply_at)
 		_cache_collected[camp.id] = false
+
+	var relay_pullout := _surface_point(RELAY_PULLOUT)
+	box(relay_pullout + Vector3(0.0, 0.55, -1.0), Vector3(2.9, 1.1, 0.25), material.concrete, props, true)
+	_sign("RELAY PULLOUT", relay_pullout + Vector3(0.0, 1.25, -0.84), 0.0, 18, props)
+	_lamp(relay_pullout + Vector3(1.35, 1.1, -0.80), Color("#ffb868"), 6.0, 0.0, props)
 
 	for sp in [
 		{"pos": Vector2(-5.2, -62.5), "yaw": 0.45, "text": "HWY 7  <->  NORTH RIDGE"},
@@ -4159,6 +4235,11 @@ func _build_clues() -> void:
 		paper_mat.emission_enabled = true
 		paper_mat.emission = spec.color
 		paper_mat.emission_energy_multiplier = 0.65 if not spec.uv else 0.35
+		if spec.id == "relay_sample":
+			cylinder(Vector3.ZERO, 0.065, 0.24, paper_mat, node)
+			cylinder(Vector3(0.0, 0.13, 0.0), 0.075, 0.05, material.brushed_steel, node)
+			_clue_nodes[spec.id] = node
+			continue
 		box(Vector3.ZERO, Vector3(0.28, 0.04, 0.22), paper_mat, node)
 		var badge := round_piece(Vector3(0.0, 0.14, 0.0), Vector3(0.11, 0.11, 0.11), paper_mat, node)
 		badge.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
